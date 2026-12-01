@@ -61,7 +61,8 @@ class Router {
 				await this.relogin();
 				return this.rpc(this.sid, object, method, params, timeout);
 			}
-			if (!e.ubus) { this.online = false; this.lastError = e.message; }
+			// Fehlermeldung vom Router (z. B. Objekt gibt es nicht) heißt: er ist erreichbar – nur ohne Antwort offline
+			if (!e.ubus && e.code == null) { this.online = false; this.lastError = e.message; }
 			throw e;
 		}
 	}
@@ -76,7 +77,7 @@ class Router {
 	async uciSet(config, section, values) { return this.call('uci', 'set', { config, section, values }); }
 	async uciAdd(config, type, name, values) { return this.call('uci', 'add', { config, type, name, values }); }
 	async uciDel(config, section, options) { return this.call('uci', 'delete', options ? { config, section, options } : { config, section }); }
-	/* Speichern und den Dienst gezielt neu laden
+	/* Speichern und den Dienst gezielt neu laden – genau wie die Home-Assistant-Integration
 	   (verlässt sich nicht nur auf das automatische Neuladen nach dem Speichern) */
 	async uciCommit(config) {
 		const r = await this.call('uci', 'commit', { config });

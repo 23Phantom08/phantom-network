@@ -229,7 +229,7 @@ async function doLogin() {
 		S.rootPw = L.pw;
 		await Plat.setPref('remember', L.remember);
 		await saveRouters();
-		S.logged = true; L.busy = false; L.pw = '';
+		S.logged = true; L.busy = false; L.pw = ''; L.showPw = false;
 		S.tab = 'home'; S.stack = [];
 		render();
 		if (r.role !== 'router') toast('Hinweis: Dieser Router hat keinen Internet-Anschluss (kein Master?)', true);
@@ -322,6 +322,34 @@ async function refresh(quiet) {
 	refreshTimer = setTimeout(() => { if (!document.hidden) refresh(true); }, 20000);
 }
 
+/* Live-Tempo: nur solange „Geräte“ oder ein Gerät offen ist und das Paket läuft – alle 2 Sekunden */
+let bwBusy = false, bwTimer = null;
+function bwWanted() { const v = view().v; return S.logged && !S.locked && !document.hidden && Net.bwOn() && (v === 'dev' || v === 'device' || v === 'fam'); }
+function bwKick() { if (!bwBusy && !bwTimer && bwWanted()) bwTick(); }
+async function bwTick() {
+	bwTimer = null;
+	if (!bwWanted()) { Net.bwPrev = null; return; }
+	bwBusy = true;
+	try { await Net.bwPoll(); bwPaint(); } catch (e) { /* nächster Versuch in 2 s */ }
+	bwBusy = false;
+	if (bwWanted()) bwTimer = setTimeout(bwTick, 2000); else Net.bwPrev = null;
+}
+function bwPaint() {
+	const t = bwTotals();
+	const td = document.querySelector('[data-bwtot=down]'), tu = document.querySelector('[data-bwtot=up]'), tp = document.querySelector('[data-bwtop]');
+	if (td) td.textContent = '↓ ' + mbit(t.down);
+	if (tu) tu.textContent = '↑ ' + mbit(t.up);
+	if (tp) { tp.innerHTML = bwTopHtml(); I18N.dom(tp); }
+	document.querySelectorAll('[data-bw]').forEach((e) => { e.innerHTML = bwVal(e.dataset.bw); });
+	document.querySelectorAll('[data-bwdev]').forEach((e) => {
+		const d = Net.devices.find((x) => x.mac === e.dataset.bwdev);
+		if (d) { e.innerHTML = bwLiveHtml(d); I18N.dom(e); }
+	});
+	document.querySelectorAll('[data-bwcmp]').forEach((e) => { const v = Net.bwLive[macUp(e.dataset.bwcmp)]; e.textContent = '↓ ' + (v && bwFmt(v.down) || '0 Mbit/s'); });
+	document.querySelectorAll('[data-bwfam]').forEach((e) => { e.innerHTML = bwFamHtml(e.dataset.bwfam); I18N.dom(e); });
+
+}
+
 /* Router, die bei der letzten Abfrage nicht antworten, als Ereignis in der App zeigen */
 function checkCudyEvents() {
 	Net.cudyEvents = Net.routers.filter((r) => Net.info[r.id] && !Net.info[r.id].ok).map((r) => ({
@@ -392,6 +420,7 @@ function render(top) {
 	const b = document.querySelector('.ph-body');
 	if (b) b.scrollTop = top ? 0 : (S.scroll[viewKey()] || 0);
 	document.querySelectorAll('.ph-body .ph-chips.scroll, .ph-body .ph-nettiles.scroll').forEach((c, i) => { if (scrollX[i]) c.scrollLeft = scrollX[i]; });
+	bwKick();
 }
 /* Neu zeichnen, ohne dass Eingaben oder die Scroll-Position verloren gehen */
 function renderSoft() {
@@ -427,6 +456,11 @@ const bars = (pct, band) => {
 	const n = pct > 75 ? 4 : pct > 50 ? 3 : pct > 25 ? 2 : 1;
 	return '<div style="display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:none"><div class="ph-bars">' + [ 5, 8, 11, 14 ].map((h, i) => `<i style="height:${h}px" class="${i < n ? 'on' : ''}"></i>`).join('') + `</div><small style="font-size:10px;color:var(--muted);line-height:1;white-space:nowrap">${band && band !== 'Kabel' ? esc(band) + ' · ' : ''}${pct} %</small></div>`;
 };
+/* Tempo in Mbit/s (eine Nachkommastelle unter 100) */
+const mbit = (b) => { const v = (Number(b) || 0) / 1e6, t = v >= 100 ? String(Math.round(v)) : v.toFixed(1); return I18N.lang === 'en' ? t : t.replace('.', ','); };
+/* Tempo mit Einheit: unter 1 Mbit/s in kbit/s, unter 20 kbit/s gilt als Leerlauf ('') */
+const bwFmt = (b) => { b = Number(b) || 0; return b < 20000 ? '' : b < 1e6 ? Math.round(b / 1000) + ' kbit/s' : mbit(b) + ' Mbit/s'; };
+const kbitTxt = (k) => (k ? (k % 1000 ? (k / 1000).toFixed(1).replace('.', ',') : k / 1000) + ' Mbit/s' : 'frei');
 const spinOr = (k, txt) => (S.busy[k] ? '<div class="ph-spin"></div>' : txt);
 const devColor = (d) => (d.paused ? 'var(--bad)' : d.online ? netHex(d.net) : 'rgba(165,159,191,.35)');
 const devIcon = (d, s) => icon(d.type, s || 20, '#0d0b16');
@@ -450,7 +484,7 @@ function loginView() {
 			<label class="ph-field">Adresse des Masters<input name="host" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="z. B. 192.168.1.1 oder phantom.lan" value="${attr(L.host)}"></label>
 			<div class="ph-chips">${chip(L.proto === 'http', 'proto', 'http', 'HTTP (Standard)')}${chip(L.proto === 'https', 'proto', 'https', 'HTTPS')}</div>
 			<label class="ph-field">Benutzer<input name="user" value="root" disabled></label>
-			<label class="ph-field">Passwort<input name="pw" type="password" autocomplete="current-password" value="${attr(L.pw)}"></label>
+			<label class="ph-field">Passwort<div class="ph-pw"><input name="pw" type="${L.showPw ? 'text' : 'password'}" autocomplete="current-password" autocapitalize="off" spellcheck="false" value="${attr(L.pw)}"><button type="button" class="ph-eye" data-a="pwEye" aria-label="${L.showPw ? 'Passwort verbergen' : 'Passwort anzeigen'}">${icon(L.showPw ? 'eyeoff' : 'eye', 22)}</button></div></label>
 			<label class="ph-check"><input type="checkbox" name="remember" ${L.remember ? 'checked' : ''}>Angemeldet bleiben (Passwort im Android-Schlüsselspeicher)</label>
 			${L.err ? `<div class="ph-error">${esc(L.err)}</div>` : ''}
 			<button class="ph-btn primary" data-a="login" ${L.busy ? 'disabled' : ''}>${L.busy ? '<div class="ph-spin"></div>&nbsp; Anmelden …' : 'Anmelden'}</button>
@@ -498,6 +532,7 @@ VIEWS.home = () => {
 	}
 	if (fwUp.length) body += `<div class="ph-banner info"><div class="ph-line">${icon('refresh', 22, 'var(--cyan)')}<div style="flex:1"><b>Firmware-Update: OpenWrt ${esc(Net.fwUpdate(fwUp[0]))}</b><small>${fwUp.length === 1 ? esc(fwUp[0].name || fwUp[0].host) : fwUp.length + ' Router'} · installieren über die Weboberfläche</small></div></div><button class="ph-btn small" data-a="push" data-x="cudys">Ansehen</button></div>`;
 	if (need.length) body += `<div class="ph-banner warn"><div class="ph-line">${icon('router', 22, 'var(--warn)')}<div style="flex:1"><b>${need.length === 1 ? esc(need[0].name || need[0].host) + (Net.info[need[0].id].needLogin ? ' braucht ein Passwort' : ' antwortet nicht') : need.length + ' Router brauchen Aufmerksamkeit'}</b><small>Daten dieser Router fehlen gerade</small></div></div><button class="ph-btn small" data-a="push" data-x="cudys">Router &amp; Anmeldungen</button></div>`;
+	for (const { r, st } of Net.fullStorage()) body += `<div class="ph-banner warn"><div class="ph-line">${icon(st.usb ? 'usb' : 'disk', 22, 'var(--warn)')}<div style="flex:1"><b>${st.usb ? 'USB-Speicher fast voll' : 'Interner Speicher fast voll'}</b><small>${esc(r.name || r.host)} · ${st.pct} % belegt · noch ${fmtBytes(st.free)} frei</small></div></div><button class="ph-btn small" data-a="cudy" data-x="${attr(r.id)}">Speicher ansehen</button></div>`;
 	if (newEv.length) body += `<div class="ph-banner info"><div class="ph-line">${icon('bell', 22, 'var(--cyan)')}<div style="flex:1"><b>${newEv.length === 1 ? 'Neues Gerät im Netz' : newEv.length + ' neue Geräte heute'}</b><small>${esc(newEv[0].text.replace(/^Neues Gerät: /, ''))}</small></div></div><button class="ph-btn small" data-a="push" data-x="log">Ansehen</button></div>`;
 	body += `<div class="ph-hero${inet.up ? '' : ' bad'}">
 		<div style="display:flex;align-items:center;gap:12px">${icon(inet.up ? 'shield' : 'power', 30, inet.up ? 'var(--ok)' : 'var(--bad)')}
@@ -571,6 +606,36 @@ function devFiltered() {
 	if (q) list = list.filter((d) => (d.name + ' ' + d.ip + ' ' + d.mac).toLowerCase().includes(q));
 	return list;
 }
+/* Live-Tempo eines Geräts (rechts in der Liste) – wird alle 2 s an Ort und Stelle erneuert */
+/* Liste: immer beide Werte zeigen (feste Spalte), unter 1 Mbit/s in kbit/s, Leerlauf blass */
+const bwAll = (b) => { b = Number(b) || 0; return b < 1e6 ? Math.round(b / 1000) + ' kbit/s' : mbit(b) + ' Mbit/s'; };
+const bwVal = (mac) => {
+	const v = Net.bwLive[macUp(mac)] || { down: 0, up: 0 };
+	return `<span class="${v.down < 20000 ? 'zero' : ''}">↓ ${bwAll(v.down)}</span><span class="${v.up < 20000 ? 'zero' : ''}">↑ ${bwAll(v.up)}</span>`;
+};
+const bwBadge = (mac) => {
+	const l = Net.bwLimit(mac);
+	if (!l || !l.enabled || !(l.down || l.up)) return '';
+	const n = (k) => String(k % 1000 ? (k / 1000).toFixed(1) : k / 1000).replace('.', ',');
+	return `<span class="ph-limb">${l.down ? '≤ ' + n(l.down) : '↑ ≤ ' + n(l.up)}</span>`;
+};
+/* „Am meisten gerade“: Gerät mit dem höchsten Download */
+function bwTop() {
+	let best = null, bv = 0;
+	for (const [ m, v ] of Object.entries(Net.bwLive)) if (v.down > bv) { bv = v.down; best = m; }
+	const d = best && bwFmt(bv) && Net.devices.find((x) => x.mac === best);
+	return d ? { d, v: bv } : null;
+}
+function bwTopHtml() {
+	const t = bwTop();
+	return t ? `<button class="ph-bwtop" data-a="dev" data-x="${attr(t.d.id)}"><span>Am meisten gerade:</span><b>${esc(t.d.name)}</b><em class="mono">↓ ${bwFmt(t.v)}</em></button>`
+		: '<div class="ph-bwtop"><span>Gerade überträgt kein Gerät nennenswert</span></div>';
+}
+function bwTotals() {
+	let down = 0, up = 0;
+	for (const v of Object.values(Net.bwLive)) { down += v.down; up += v.up; }
+	return { down, up };
+}
 function devListHtml() {
 	const f = S.devFilter, q = S.devSearch;
 	const list = devFiltered();
@@ -578,12 +643,13 @@ function devListHtml() {
 	const off = list.filter((d) => !d.online && (f === 'all' || d.net === f));
 	const keys = netOrder();
 	let h = '';
+	const live = Net.bwOn();
 	for (const k of keys) {
 		const ds = on.filter((d) => d.net === k);
 		if (!ds.length) continue;
 		const w = netSsid(k);
 		h += `<section class="ph-devgroup"><div class="ph-devhead"><i style="background:${netHex(k)}"></i><b>${esc(w ? w.ssid : (netName(k)))}</b><small>${esc((w ? (netName(k)) + ' · ' : '') + ds.length + ' online')}</small></div>
-			<div class="ph-card list">${devRows(ds)}</div></section>`;
+			<div class="ph-card list">${devRows(ds, live)}</div></section>`;
 	}
 	if (!on.length && !off.length) h += '<div class="ph-card pad"><div class="ph-dim">Keine Geräte gefunden</div></div>';
 	if (off.length) {
@@ -605,11 +671,17 @@ VIEWS.dev = () => {
 		return `<button class="ph-nettile${sel ? ' on' : ''}" style="--c:${netHex(k)}" data-a="devFilter" data-x="${k}"><b>${n}</b><span><i></i><em>${esc(w ? w.ssid : netName(k))}</em></span><small>${esc(netName(k))}${w && !w.on ? ' · aus' : ''}</small></button>`;
 	}).filter(Boolean);
 	let body = `<label class="ph-field ph-search">${icon('search', 18, 'var(--dim)')}<input type="search" data-in="devSearch" placeholder="Name, IP oder MAC" value="${attr(S.devSearch)}"></label>
-		<div class="ph-nettiles${tiles.length > 3 ? ' scroll' : ''}">${tiles.join('')}</div>
-		<div class="ph-devlist" data-list="dev">${devListHtml()}</div>`;
+		<div class="ph-nettiles${tiles.length > 3 ? ' scroll' : ''}">${tiles.join('')}</div>`;
+	if (Net.bwOn()) {
+		const t = bwTotals();
+		body += `<div class="ph-bwtot"><div class="ph-hrow"><div class="ph-h">GERADE IM NETZ</div><span class="ph-live"><i></i>live</span></div>
+			<div class="ph-grid2"><div><b class="mono" data-bwtot="down">↓ ${mbit(t.down)}</b><small>Mbit/s Download</small></div><div><b class="mono" data-bwtot="up">↑ ${mbit(t.up)}</b><small>Mbit/s Upload</small></div></div>
+			<div data-bwtop>${bwTopHtml()}</div></div>`;
+	}
+	body += `<div class="ph-devlist" data-list="dev">${devListHtml()}</div>`;
 	return { title: 'Geräte', sub: all.filter((d) => d.online).length + ' online · ' + all.length + ' bekannt', body };
 };
-function devRows(list) {
+function devRows(list, live) {
 	if (!list.length) return '<div class="ph-dim" style="padding:18px">Keine Geräte gefunden</div>';
 	return list.map((d) => {
 		const where = d.online ? (d.band === 'Kabel' ? 'Kabel' : String(d.cudyName || '').replace(/^Cudy-/i, '')) : 'offline';
@@ -617,8 +689,10 @@ function devRows(list) {
 		const c = d.paused ? 'var(--bad)' : !d.online ? 'var(--dim)' : netHex(d.net);
 		let right = d.paused ? '<span class="ph-badge">Pause</span>' : '';
 		if (!d.paused && d.prio) right += icon('star', 16, 'var(--warn)');
-		if (!d.paused && d.online) right += d.wifi ? bars(d.pct, d.band) : '<span class="ph-lan">LAN</span>';
-		return `<button class="ph-row" data-a="dev" data-x="${attr(d.id)}"><div class="ph-ico soft" style="--c:${c}">${icon(d.type, 20, c)}</div><div class="ph-grow"><b>${esc(d.name)}</b><small>${sub}</small></div>${right}</button>`;
+		if (!d.paused && d.online) right += live ? `<div class="ph-bwv mono" data-bw="${attr(d.mac)}">${bwVal(d.mac)}</div><div class="ph-sigbox">${d.wifi ? bars(d.pct, d.band) : '<span class="ph-lan">LAN</span>'}</div>`
+			: d.wifi ? bars(d.pct, d.band) : '<span class="ph-lan">LAN</span>';
+		const name = live && Net.bw() ? `<span class="ph-nameb"><b>${esc(d.name)}</b>${bwBadge(d.mac)}</span>` : `<b>${esc(d.name)}</b>`;
+		return `<button class="ph-row" data-a="dev" data-x="${attr(d.id)}"><div class="ph-ico soft" style="--c:${c}">${icon(d.type, 20, c)}</div><div class="ph-grow">${name}<small>${sub}</small></div>${right}</button>`;
 	}).join('');
 }
 
@@ -649,6 +723,7 @@ VIEWS.device = (v) => {
 			${d.paused ? `<div class="ph-hint">${esc(status)} – das Profil bestimmt das gerade.</div>` : ''}
 			${caps.conntrack || caps.helper ? '' : '<div class="ph-hint">Ohne Paket „conntrack“ wirkt die Pause erst bei neuen Verbindungen.</div>'}</div>`;
 	}
+	if (Net.bw()) body += bwDevCards(d);
 	body += `<div class="ph-card rows">
 		${swRow('Bevorzugen', 'Hat Vorrang, wenn die Leitung voll ist (mit SQM)', d.prio, 'prio', d.id)}
 		${swRow('Feste IP-Adresse', d.ip ? 'Bekommt immer ' + d.ip : 'Erst wenn das Gerät eine Adresse hat', d.fixed, 'fixed', d.id)}
@@ -680,6 +755,45 @@ VIEWS.device = (v) => {
 	if (btns.length) body += `<div class="ph-btnrow">${btns.join('')}</div>`;
 	return { title: d.name, sub: d.online ? 'Online' : 'Offline', body };
 };
+/* Gerät: Tempo live (letzte Minute) und „Geschwindigkeit begrenzen“ – nur mit Paket phantom-bandwidth */
+function bwChart(mac) {
+	const lim = Net.bwLimit(mac), cap = lim && lim.enabled && lim.down ? lim.down * 1000 : 0;
+	const h = Net.bwHist[macUp(mac)] || [];
+	const max = Math.max(1e6, cap * 1.2, ...h);
+	const scale = Math.ceil(max / 1e6);
+	const bars = Array.from({ length: 30 }, (_, i) => { const v = h[h.length - 30 + i]; return `<i style="height:${v == null || v < 20000 ? 0 : Math.max(3, Math.round(64 * v / (scale * 1e6)))}px"></i>`; }).join('');
+	return `<div class="ph-bwscale mono"><span>max. ${scale} Mbit/s</span><span>jetzt</span></div>
+		<div class="ph-bwchart">${bars}${cap ? `<div class="ph-bwcap" style="bottom:${Math.round(64 * cap / (scale * 1e6))}px"></div>` : ''}</div>
+		<div class="ph-hint">Letzte Minute${cap ? ' · gestrichelt: Grenze ' + kbitTxt(lim.down) : ''}</div>`;
+}
+const bwBig = (b) => { b = Number(b) || 0; return b < 20000 ? [ '0', 'Mbit/s' ] : b < 1e6 ? [ String(Math.round(b / 1000)), 'kbit/s' ] : [ mbit(b), 'Mbit/s' ]; };
+function bwLiveHtml(d) {
+	const v = Net.bwLive[macUp(d.mac)] || { down: 0, up: 0 }, [ dn, du ] = bwBig(v.down), [ un, uu ] = bwBig(v.up);
+	return `<div class="ph-grid2"><div><b class="mono ph-bwbig" style="color:var(--cyan)">↓ ${dn}</b><small>${du} Download</small></div><div><b class="mono ph-bwbig">↑ ${un}</b><small>${uu} Upload</small></div></div>${bwChart(d.mac)}`;
+}
+/* Eingabe in Mbit/s → kbit/s (leer oder 0 = frei, Komma erlaubt) */
+const bwParse = (x) => { const n = parseFloat(String(x || '').replace(',', '.')); return n > 0 ? Math.min(10000000, Math.round(n * 1000)) : 0; };
+const bwShow = (k) => (k ? String(k % 1000 ? (k / 1000).toFixed(k % 100 ? 2 : 1) : k / 1000).replace('.', ',') : '');
+function bwDevCards(d) {
+	const b = Net.bw(), lim = Net.bwLimit(d.mac);
+	const set = !!(lim && lim.enabled && (lim.down || lim.up));
+	const on = set || !!(S.bwOpen && S.bwOpen[d.mac]);
+	const cur = { down: set ? lim.down : 0, up: set ? lim.up : 0 };
+	const dr = (S.bwDraft || {})[d.mac] || { down: bwShow(cur.down), up: bwShow(cur.up) };
+	const changed = bwParse(dr.down) !== cur.down || bwParse(dr.up) !== cur.up;
+	let h = '';
+	if (b.offload && b.offload.sw) h += `<div class="ph-banner warn"><div class="ph-line">${icon('info', 22, 'var(--warn)')}<div style="flex:1"><b>Flow Offloading ist an</b><small>Begrenzung und Live-Tempo wirken erst, wenn es aus ist.</small></div></div><button class="ph-btn small" data-a="push" data-x="helper">Router-Pakete</button></div>`;
+	if (Net.bwOn()) h += `<div class="ph-card pad"><div class="ph-hrow"><div class="ph-h">GERADE</div><span class="ph-live"><i></i>live · alle 2 s</span></div><div data-bwdev="${attr(d.mac)}">${bwLiveHtml(d)}</div></div>`;
+	const sub = S.busy['bw' + d.mac] ? 'Wird gespeichert …' : set ? '↓ ' + kbitTxt(cur.down) + ' · ↑ ' + kbitTxt(cur.up) : 'Aus – volle Geschwindigkeit';
+	const v = Net.bwLive[macUp(d.mac)];
+	const field = (k, label, col) => `<label class="ph-field ph-bwin">${label}<span style="--c:${col}"><input data-in="bwIn" data-mac="${attr(d.mac)}" data-k="${k}" inputmode="decimal" autocomplete="off" placeholder="frei" value="${attr(dr[k])}"><small>Mbit/s</small></span></label>`;
+	h += `<div class="ph-card rows">${swRow('Geschwindigkeit begrenzen', sub, on, 'bwLimit', d.id)}
+		${on ? `<div class="ph-bwopts"><div class="ph-grid2">${field('down', 'Download höchstens', 'var(--cyan)')}${field('up', 'Upload höchstens', 'var(--violet)')}</div>
+		<div class="ph-hint">Leer oder 0 = frei · Komma geht, z. B. 2,5<br>Zum Vergleich: gerade <span data-bwcmp="${attr(d.mac)}">↓ ${v && bwFmt(v.down) || '0 Mbit/s'}</span></div>
+		<button class="ph-btn${changed ? ' primary' : ''}" data-a="bwSave" data-x="${attr(d.id)}"${changed && !S.busy['bw' + d.mac] ? '' : ' disabled'}>${S.busy['bw' + d.mac] ? '<div class="ph-spin"></div>' : changed ? 'Speichern' : icon('check', 18) + '&nbsp; Gespeichert'}</button>
+		<div class="ph-hint">Gilt sofort auf dem Master – auch an Access Points und Mesh-Routern. Bleibt nach einem Neustart erhalten.</div>${b.enabled ? '' : '<div class="ph-hint" style="color:var(--warn)">Die Begrenzung ist unter „Router-Pakete“ gerade pausiert.</div>'}</div>` : ''}</div>`;
+	return h;
+}
 /* Verbrauch: Monat (Kennzahlen + letzte 10 Tage) oder letzte Monate – für ein Gerät (mac) oder alle (null) */
 const WD_SHORT = [ 'So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa' ];
 const gbNum = (b) => { const g = (Number(b) || 0) / 1073741824; const v = g >= 100 ? String(Math.round(g)) : g.toFixed(g >= 1 ? 1 : 2); return I18N.lang === 'en' ? v : v.replace('.', ','); };
@@ -812,6 +926,7 @@ VIEWS.fam = () => {
 				${sw(paused, 'ppause', p.id, 'Pause ' + p.name)}
 			</div>
 			${Net.caps().helper ? famUsage(p, used) : ''}
+			${Net.bwOn() ? `<div data-bwfam="${attr(p.id)}">${bwFamHtml(p.id)}</div>` : ''}
 		</div>`;
 	}
 	body += `<button class="ph-btn dashed" data-a="newProfile">${icon('plus', 18)}&nbsp; Profil anlegen</button>`;
@@ -820,6 +935,18 @@ VIEWS.fam = () => {
 	body += '<div class="ph-dim">Profile, Pausen und Zeitpläne liegen auf dem Master – jedes Handy mit der App sieht dasselbe.</div>';
 	return { title: 'Familie', sub: ps.length + ' Profile', body };
 };
+
+/* Familie: Live-Tempo pro Person (Summe ihrer Geräte), Anteil am ganzen Netz, stärkstes Gerät */
+function bwFamHtml(pid) {
+	const devs = Net.devices.filter((d) => d.profile === pid);
+	let down = 0, up = 0, top = null, tv = 0;
+	for (const d of devs) { const v = Net.bwLive[d.mac]; if (!v) continue; down += v.down; up += v.up; if (v.down > tv) { tv = v.down; top = d; } }
+	const all = bwTotals().down;
+	const share = all > 0 ? Math.round(100 * down / all) : 0;
+	return `<div class="ph-famlive"><span class="ph-live"><i></i>live</span><span class="mono" style="color:var(--cyan)">↓ ${bwFmt(down) || '–'}</span><span class="mono ph-sub">↑ ${bwFmt(up) || '–'}</span></div>
+		<div class="ph-meter"><i style="width:${share}%"></i></div>
+		<small class="ph-sub">${top && bwFmt(tv) ? 'Am meisten: ' + esc(top.name) + ' · ' + share + ' % vom Netz' : 'Gerade kaum Verkehr'}</small>`;
+}
 
 /* Firmware-Status: aktuell / Update verfügbar */
 function fwState(r) {
@@ -913,12 +1040,19 @@ VIEWS.net = () => {
 	const m = Net.master, mi = Net.info[m.id] || {};
 	const aps = Net.others();
 	const clientsOf = (r) => ((Net.info[r.id] || {}).wifi || []).filter((w) => !/mesh/i.test(w.mode || '')).reduce((a, w) => a + w.clients.length, 0);
+	// USB-Speicher am Router: Symbol mit Belegung (am vollsten Stick), orange ab 90 %
+	const usb = (r) => {
+		const us = ((Net.info[r.id] || {}).storage || []).filter((x) => x.usb);
+		if (!us.length) return '';
+		const p = Math.max(...us.map((x) => x.pct));
+		return `<span class="ph-usb${p >= 90 ? ' warn' : ''}" aria-label="${p >= 90 ? 'USB-Speicher fast voll' : 'USB-Speicher angeschlossen'}">${icon('usb', 12)} ${p} %</span>`;
+	};
 	let body = `<div class="ph-card pad"><div class="ph-map">
 		<button class="node ${Net.internet().up ? 'inet' : 'inet bad'}" data-a="push" data-x="inet">${icon('link', 18)} Internet ${Net.internet().up ? '' : '(offline)'}</button><div class="vline"></div>
-		<button class="node master" data-a="cudy" data-x="${m.id}">${icon('router', 18)} ${esc(m.name)} · ${clientsOf(m)}</button>
+		<button class="node master" data-a="cudy" data-x="${m.id}">${icon('router', 18)} ${esc(m.name)} · ${clientsOf(m)}${usb(m)}</button>
 		${aps.length ? '<div class="vline"></div><div class="hline"></div><div class="aps">' + aps.map((r) => {
 			const i = Net.info[r.id];
-			return `<button class="ap${i && i.ok ? '' : ' off'}" data-a="cudy" data-x="${r.id}">${icon('router', 20, i && i.ok ? 'var(--cyan)' : 'var(--bad)')}<span><b>${esc(r.name || r.host)}</b><small>${i && i.ok ? clientsOf(r) + (clientsOf(r) === 1 ? ' Gerät' : ' Geräte') : i && i.needLogin ? 'Passwort nötig' : 'offline'}</small></span></button>`;
+			return `<button class="ap${i && i.ok ? '' : ' off'}" data-a="cudy" data-x="${r.id}">${icon('router', 20, i && i.ok ? 'var(--cyan)' : 'var(--bad)')}<span><b>${esc(r.name || r.host)}</b><small>${i && i.ok ? clientsOf(r) + (clientsOf(r) === 1 ? ' Gerät' : ' Geräte') : i && i.needLogin ? 'Passwort nötig' : 'offline'}${i && i.ok ? usb(r) : ''}</small></span></button>`;
 		}).join('') + '</div>' : ''}
 	</div></div>`;
 	body += `<div class="ph-card rows"><div class="ph-h">WLAN-NETZE (AUF ALLEN ROUTERN)</div>` +
@@ -1005,6 +1139,10 @@ VIEWS.cudy = (v) => {
 			${kv('Rolle', r === Net.master ? 'Master (Router)' : 'Access Point')}
 			${r === Net.master ? kv('Tageslimit', (i.caps || {}).helper ? (Net.agentOld() ? '<span style="color:var(--warn)">Zähler ' + esc(Net.agentVer()) + ' · Update da</span>' : '<span style="color:var(--ok)">Zähler ' + esc(Net.agentVer() || 'installiert') + '</span>') : '<span class="ph-dim">nicht eingerichtet</span>') : ''}
 		</div>`;
+		if ((i.storage || []).length) body += `<div class="ph-card pad"><div class="ph-h">SPEICHER</div>${i.storage.map((st) => `<div class="ph-store">
+			<div class="ph-line">${icon(st.usb ? 'usb' : 'disk', 22, st.full ? 'var(--warn)' : 'var(--cyan)')}<div class="ph-grow"><b>${st.usb ? 'USB-Speicher' : 'Interner Speicher'}</b><small class="mono">${esc(st.mount)}</small></div><span style="font-size:13px;white-space:nowrap${st.full ? ';color:var(--warn)' : ''}">${fmtBytes(st.free)} frei</span></div>
+			<div class="ph-meter${st.full ? ' warn' : ''}"><i style="width:${Math.max(1, st.pct)}%"></i></div>
+			<small class="ph-dim">${fmtBytes(st.used)} / ${fmtBytes(st.size)} belegt · ${st.pct} %</small></div>`).join('')}</div>`;
 		if ((i.ifaces || []).length) body += `<div class="ph-card rows"><div class="ph-h">NETZWERKE</div>${i.ifaces.map((f) => {
 			const v4 = (f['ipv4-address'] || [])[0], v6 = (f['ipv6-address'] || [])[0];
 			const val = !f.up ? '<span class="ph-dim">aus</span>' : v4 ? '<span class="mono">' + esc(v4.address) + '</span>' : v6 ? '<span class="mono">' + esc(v6.address) + '</span>' : 'aktiv (keine IP)';
@@ -1334,7 +1472,7 @@ VIEWS.more = () => {
 	const item = (ic, c, t, s, x, right) => row(icon(ic, 20, '#0d0b16'), c, t, s, right || icon('next', 18, 'var(--muted)'), 'push', x);
 	const body = `<div class="ph-card list">
 		${item('router', 'var(--violet)', 'Router & Anmeldungen', Net.routers.length + ' Router' + (need ? ' · ' + need + ' brauchen Hilfe' : ''), 'cudys', need ? '<span class="ph-badge">' + need + '</span>' : '')}
-		${item('lock', 'var(--cyan)', 'Router-Pakete', Net.missingRights().length ? 'Rechte fehlen auf ' + Net.missingRights().length + ' Router' : 'Rechte vollständig' + (Net.caps().helper ? ' · Tageslimit-Zähler' : ''), 'helper', Net.missingRights().length ? '<span class="ph-badge new">!</span>' : '')}
+		${item('lock', 'var(--cyan)', 'Router-Pakete', Net.missingRights().length ? 'Rechte fehlen auf ' + Net.missingRights().length + ' Router' : 'Rechte vollständig' + (Net.caps().helper ? ' · Tageslimit-Zähler' : '') + (Net.bw() ? ' · Bandbreite' : ''), 'helper', Net.missingRights().length ? '<span class="ph-badge new">!</span>' : '')}
 		${item('log', 'var(--violet)', 'Geräte-Protokoll', 'Neue Geräte, Pausen, WLAN', 'log')}
 		${item('shield', 'var(--ok)', 'VPN (WireGuard)', v ? (v.on ? 'Eingeschaltet' : 'Ausgeschaltet') : 'nicht eingerichtet', 'vpn')}
 		${item('share', 'var(--cyan)', 'Backups', 'Einstellungen aller Router aufs Handy sichern', 'backup')}
@@ -1506,48 +1644,114 @@ function phoneVpnCard() {
 	</div>`;
 }
 VIEWS.helper = () => {
+	if (!S.busy.pkgScan && Date.now() - Net.pkgScanAt > 120000) { S.busy.pkgScan = true; Net.pkgScan().finally(() => { S.busy.pkgScan = false; renderSoft(); }); }
 	const routers = Net.routers.map((r) => ({ r, i: Net.info[r.id] }));
-	const missing = routers.filter((x) => x.i && x.i.ok && !x.i.acl);
-	const noPkg = routers.filter((x) => x.i && x.i.ok && !x.i.rightsPkg);
-	const withPkg = routers.filter((x) => x.i && x.i.ok && x.i.rightsPkg);
+	const reach = routers.filter((x) => x.i && x.i.ok);
+	const missing = reach.filter((x) => !x.i.acl);
+	const noPkg = reach.filter((x) => !x.i.rightsPkg);
+	const withPkg = reach.filter((x) => x.i.rightsPkg);
 	const run = S.busy.rights;
+	const busyAny = run || S.busy.agent || S.busy.bwPkg || S.busy.pkgAll;
+	// Zustand je Paket: ok / upd (Handlung nötig) / off (nicht installiert)
+	const has = Net.caps().helper, aOld = has && Net.agentOld(), b = Net.bw(), bOld = Net.bwOld();
+	const st = { rights: missing.length ? 'upd' : 'ok', agent: !has ? 'off' : aOld ? 'upd' : 'ok', bw: !b ? 'off' : bOld ? 'upd' : 'ok' };
+	const n = (k) => Object.values(st).filter((x) => x === k).length;
+	let body = `<div class="ph-bwtot ph-pkgsum"><div class="ph-grid3">
+		<div><b class="mono" style="color:var(--ok)">${n('ok')}</b><small>aktiv</small></div>
+		<div><b class="mono" style="color:var(--warn)">${n('upd')}</b><small>Update</small></div>
+		<div><b class="mono" style="color:var(--soft)">${n('off')}</b><small>nicht installiert</small></div></div>
+		${n('upd') ? `<button class="ph-btn primary" data-a="pkgUpdAll"${busyAny ? ' disabled' : ''}>${spinOr('pkgAll', 'Alles aktualisieren (' + n('upd') + ')')}</button>`
+		: `<div class="ph-pkgok">${icon('check', 16, 'var(--ok)')} Alles aktuell</div>`}</div>`;
+	const card = (id, ic, color, title, sub, tg, inner) => {
+		const open = S.pkgOpen === id;
+		return `<div class="ph-card ph-pkg${open ? ' open' : ''}"><button class="ph-pkghead" data-a="pkgOpen" data-x="${id}" aria-expanded="${open}"><div class="ph-ico" style="background:${color}">${ic}</div><div class="ph-grow"><b>${esc(title)}</b><small>${esc(sub)}</small></div>${tg}<span class="ph-chev">${icon(open ? 'up' : 'down', 18)}</span></button>
+			${open ? `<div class="ph-pkgbody">${inner}</div>` : ''}</div>`;
+	};
+	const meta = (...xs) => `<div class="ph-pkgmeta">${xs.filter(Boolean).map((x) => `<span class="mono">${esc(x)}</span>`).join('')}</div>`;
+	// 1. Router-Rechte (alle Router)
 	const list = routers.map(({ r, i }) => {
 		const live = run && S.rightsAt === r.id;
-		const st = live ? 'run' : !i || !i.ok ? 'off' : i.acl ? 'ok' : 'miss';
+		const s = live ? 'run' : !i || !i.ok ? 'off' : i.acl ? 'ok' : 'miss';
 		const how = i && i.ok ? (i.rightsPkg ? ' · Paket' : i.rightsSsh ? ' · per SSH' : i.acl ? ' · Firmware' : '') : '';
-		const sub = st === 'run' ? 'Paket wird geändert …' : st === 'off' ? 'nicht erreichbar' : st === 'ok' ? 'Vollständig' + how : 'Es fehlt: ' + (i.aclMissing || []).join(', ');
-		// rechts: Knopf für genau diesen Router (Paket drauf → entfernen, sonst installieren)
-		const right = st === 'run' ? '<div class="ph-spin"></div>' : st === 'off' ? tag('off', 'offline')
-			: i.rightsPkg ? `<button class="ph-btn small danger" style="flex:none" data-a="rightsOneRm" data-x="${attr(r.id)}"${run ? ' disabled' : ''}>${icon('trash', 16)}&nbsp;Entfernen</button>`
-			: `<button class="ph-btn small primary" style="flex:none" data-a="rightsOne" data-x="${attr(r.id)}"${run ? ' disabled' : ''}>${icon('plus', 16)}&nbsp;Paket</button>`;
-		return row(icon('router', 20, '#0d0b16'), st === 'ok' ? 'var(--ok)' : st === 'run' ? 'var(--cyan)' : st === 'off' ? 'rgba(165,159,191,.35)' : 'var(--warn)', r.name || r.host, sub, right);
+		const sub = s === 'run' ? 'Paket wird geändert …' : s === 'off' ? 'nicht erreichbar' : s === 'ok' ? 'Vollständig' + how : 'Es fehlt: ' + (i.aclMissing || []).join(', ');
+		const right = s === 'run' ? '<div class="ph-spin"></div>' : s === 'off' ? tag('off', 'offline')
+			: i.rightsPkg ? `<button class="ph-btn small danger" style="flex:none" data-a="rightsOneRm" data-x="${attr(r.id)}"${run ? ' disabled' : ''}>Entfernen</button>`
+			: `<button class="ph-btn small primary" style="flex:none" data-a="rightsOne" data-x="${attr(r.id)}"${run ? ' disabled' : ''}>${i.acl ? '+ Paket' : 'Installieren'}</button>`;
+		return `<div class="ph-pkgrow"><i style="background:${s === 'ok' ? 'var(--ok)' : s === 'run' ? 'var(--cyan)' : s === 'off' ? 'var(--dim)' : 'var(--warn)'}"></i><div class="ph-grow"><b>${esc(r.name || r.host)}</b><small>${esc(sub)}</small></div>${right}</div>`;
 	}).join('');
-	const allIn = noPkg.length && !run ? `<button class="ph-btn primary" data-a="rightsInstall">${icon('plus', 18)}&nbsp; Alle installieren (${noPkg.length})</button>` : `<button class="ph-btn" disabled>${run ? '<div class="ph-spin"></div>' : icon('check', 18) + '&nbsp; Überall installiert'}</button>`;
-	const allOut = withPkg.length && !run ? `<button class="ph-btn danger" data-a="rightsRemove">${icon('trash', 18)}&nbsp; Alle entfernen (${withPkg.length})</button>` : `<button class="ph-btn" disabled>Nirgends installiert</button>`;
-	const btns = `<div class="ph-grid2">${allIn}${allOut}</div>`;
-	const info = 'Das Paket „phantom-rights“ enthält nur die Rechte-Datei. Du kannst es für jeden Router einzeln oder für alle auf einmal installieren und entfernen.';
-	let body = '<div class="ph-h" style="padding:0 4px">ROUTER-RECHTE · ALLE ROUTER</div>';
-	body += missing.length
-		? `<div class="ph-banner warn"><div class="ph-line"><span style="flex:none;display:flex">${icon('lock', 22, 'var(--warn)')}</span><div><b>${missing.length} Router ohne volle Rechte</b><small>${info}</small></div></div>${btns}</div>`
-		: `<div class="ph-banner ok"><div class="ph-line"><span style="flex:none;display:flex">${icon('check', 22, 'var(--ok)')}</span><div><b>Alle Router haben die Rechte</b><small>${info}</small></div></div>${btns}</div>`;
-	body += `<div class="ph-card list"><div class="ph-h">STATUS</div>${list}</div>
-		<details class="ph-card pad" style="display:block"><summary class="ph-h" style="min-height:32px">Ohne Paketverwaltung? SSH-Block</summary>
-		<div style="display:flex;flex-direction:column;gap:10px;margin-top:8px"><div class="ph-hint">Nur nötig, wenn der Router keine Pakete installieren kann (sehr kleine eigene Firmware). Der Block legt die Datei <span class="mono">root.json</span> an und trägt sie in <span class="mono">/etc/sysupgrade.conf</span> ein, damit sie ein Firmware-Update übersteht.</div>
+	body += card('rights', icon('lock', 20, '#0d0b16'), 'var(--ok)', 'Router-Rechte', (reach.length - missing.length) + ' von ' + routers.length + ' Routern',
+		missing.length ? tag('warn', missing.length + ' fehlt') : tag('ok', 'vollständig'),
+		`<div class="ph-hint">Gibt der App die Rechte, die sie auf jedem Router braucht. Pro Router einzeln oder alle auf einmal.</div>
+		${meta('phantom-rights', 'alle Router')}
+		<div class="ph-pkglist">${list}</div>
+		<div class="ph-grid2">${noPkg.length && !run ? `<button class="ph-btn primary" data-a="rightsInstall">Alle installieren (${noPkg.length})</button>` : `<button class="ph-btn" disabled>${run ? '<div class="ph-spin"></div>' : icon('check', 18) + '&nbsp; Überall'}</button>`}
+		${withPkg.length && !run ? `<button class="ph-btn danger" data-a="rightsRemove">Alle entfernen</button>` : '<button class="ph-btn" disabled>Nirgends installiert</button>'}</div>`);
+	// 2. Tageslimit-Zähler (nur Master)
+	body += card('agent', icon('clock', 20, '#0d0b16'), 'var(--violet)', 'Tageslimit-Zähler', S.busy.agent ? 'Bitte warten …' : 'Nutzungszeit & Tageslimits',
+		S.busy.agent ? '<div class="ph-spin"></div>' : !has ? tag('off', 'aus') : aOld ? tag('warn', 'Update') : tag('ok', 'aktuell'),
+		`<div class="ph-hint">Zählt Nutzungszeit und Daten je Gerät, setzt Tageslimits durch und trennt laufende Verbindungen, sobald ein Gerät pausiert wird.</div>
+		${meta('phantom-agent', has ? (aOld ? Net.agentVer() + ' → ' + Net.AGENT_VER : Net.agentVer() || Net.AGENT_VER) : Net.AGENT_VER, 'nur Master')}
+		${!has ? `<button class="ph-btn primary" data-a="agentInstall">${spinOr('agent', icon('plus', 18) + '&nbsp; Einrichten')}</button>`
+		: `<div class="ph-grid2">${aOld ? `<button class="ph-btn primary" data-a="agentInstall">${spinOr('agent', 'Aktualisieren')}</button>` : `<button class="ph-btn" disabled>${icon('check', 18)}&nbsp; Aktuell</button>`}<button class="ph-btn danger" data-a="agentRemove">Entfernen</button></div>`}`);
+	// 3. Bandbreite (nur Master)
+	body += bwHelperCard(card, meta);
+	// Weitere Phantom-Pakete auf den Routern (nur Info)
+	const NAMES = { 'luci-theme-phantom': 'Phantom Theme', 'luci-app-phantom-mesh': 'Phantom Mesh', 'luci-app-phantom-sync': 'Phantom Sync', 'luci-app-phantom-wlan': 'Phantom WLAN' };
+	const SKIP = /^phantom-(rights|agent|bandwidth)$/;
+	const others = {};
+	for (const { r } of reach) for (const p of Net.pkgList[r.id] || []) {
+		if (SKIP.test(p.name)) continue;
+		(others[p.name] = others[p.name] || { vers: new Set(), on: [] }).on.push(r.name || r.host);
+		others[p.name].vers.add(p.version);
+	}
+	const scanned = reach.filter(({ r }) => Net.pkgList[r.id]).length;
+	const keys = Object.keys(others).sort();
+	if (keys.length) body += `<div class="ph-h" style="padding:6px 4px 0">AUF DEN ROUTERN AUSSERDEM</div>
+		<div class="ph-card list">${keys.map((k) => { const o = others[k]; return `<div class="ph-pkgrow"><div class="ph-grow"><b>${esc(NAMES[k] || k)}</b><small class="mono">${esc([ ...o.vers ].join(' / '))}</small></div><small class="ph-sub">${o.on.length === scanned ? 'alle' : esc(o.on.join(', '))}</small></div>`; }).join('')}</div>
+		<div class="ph-dim">Nur zur Info – diese Pakete kommen über den Phantom Store oder die Weboberfläche.</div>`;
+	else if (S.busy.pkgScan && !scanned) body += '<div class="ph-dim"><div class="ph-spin" style="display:inline-block;vertical-align:middle"></div>&nbsp; Pakete auf den Routern werden gelesen …</div>';
+	body += `<details class="ph-card pad" style="display:block"><summary class="ph-pkgssh"><b>SSH-Block</b><small>Nur für Router ohne Paketverwaltung</small></summary>
+		<div style="display:flex;flex-direction:column;gap:10px;margin-top:8px"><div class="ph-hint">Der Block legt die Rechte-Datei <span class="mono">root.json</span> an und trägt sie in <span class="mono">/etc/sysupgrade.conf</span> ein, damit sie ein Firmware-Update übersteht.</div>
 		<div class="ph-hint">1. Per SSH auf den Router (z. B. <span class="mono">ssh root@${esc(Net.master ? Net.master.host : '')}</span>)<br>2. Block kopieren, einfügen, Enter<br>3. Auf jedem Router wiederholen, dann hier neu prüfen</div>
 		<div class="ph-grid2"><button class="ph-btn primary" data-a="copyHelper">${icon('log', 18)}&nbsp; Kopieren</button><button class="ph-btn cyan" data-a="shareHelper">${icon('share', 18)}&nbsp; Teilen</button></div>
-		<div class="ph-console" style="max-height:340px">${esc(window.PHANTOM_HELPER || '')}</div></div></details>`;
-	// Tageslimit-Zähler (nur Master)
-	const has = Net.caps().helper, old = has && Net.agentOld();
-	const aSub = !has ? 'nicht installiert' : 'Version ' + (Net.agentVer() || '?') + (old ? ' · neu: ' + Net.AGENT_VER : ' · ' + (Net.master ? Net.master.name : 'Master'));
-	const aTag = !has ? tag('off', 'aus') : old ? tag('warn', 'Update') : tag('ok', 'aktuell');
-	body += `<div class="ph-h" style="padding:6px 4px 0">TAGESLIMIT-ZÄHLER · NUR MASTER</div>
-		<div class="ph-card pad">${row(icon('clock', 20, '#0d0b16'), 'var(--violet)', 'phantom-agent', aSub, aTag)}
-		<div class="ph-hint">Zählt Nutzungszeit und Daten je Gerät, setzt Tageslimits durch und trennt laufende Verbindungen, sobald ein Gerät pausiert wird.</div>
-		${!has ? `<button class="ph-btn primary" data-a="agentInstall">${spinOr('agent', icon('plus', 18) + '&nbsp; Einrichten')}</button>`
-		: `<div class="ph-grid2">${old ? `<button class="ph-btn primary" data-a="agentInstall">${spinOr('agent', icon('refresh', 18) + '&nbsp; Aktualisieren')}</button>` : `<button class="ph-btn" disabled>${icon('check', 18)}&nbsp; Aktuell</button>`}<button class="ph-btn danger" data-a="agentRemove">${spinOr('agent', 'Entfernen')}</button></div>`}</div>
-		<button class="ph-btn" data-a="refresh">${icon('refresh', 18)}&nbsp; Neu prüfen</button>`;
+		<div class="ph-console" style="max-height:340px">${esc(window.PHANTOM_HELPER || '')}</div></div></details>
+		<button class="ph-btn" data-a="pkgRefresh">${icon('refresh', 18)}&nbsp; Neu prüfen</button>`;
 	return { title: 'Router-Pakete', body };
 };
+
+/* Router-Pakete › Bandbreite (phantom-bandwidth, nur Master) */
+function bwHelperCard(card, meta) {
+	const b = Net.bw(), old = Net.bwOld(), ver = Net.bwVerBundled, busy = S.busy.bwPkg;
+	const lims = b ? (b.devices || []).filter((x) => x.enabled && (x.down || x.up)) : [];
+	const fo = !!(b && b.offload && b.offload.sw);
+	const sub = busy ? S.bwPkgTxt || 'Bitte warten …' : !b ? 'Live-Tempo & Begrenzung' : !b.enabled ? 'pausiert' : 'Live-Tempo · ' + lims.length + (lims.length === 1 ? ' Gerät' : ' Geräte') + ' begrenzt';
+	const tg = busy ? '<div class="ph-spin"></div>' : !b ? tag('off', 'aus') : old ? tag('warn', 'Update') : fo ? tag('warn', 'wirkt nicht') : !b.enabled ? tag('off', 'pausiert') : b.running ? tag('ok', 'aktiv') : tag('bad', 'Fehler');
+	const vtxt = (v) => String(v || '?');
+	let h = `<div class="ph-hint">Begrenzt Download und Upload je Gerät und zeigt das Tempo jedes Geräts live. Ohne das Paket blendet die App beides aus.</div>
+		${meta('phantom-bandwidth', b ? (old ? vtxt(b.version) + ' → ' + vtxt(ver) : vtxt(b.version)) : ver ? vtxt(ver) : '', 'nur Master')}`;
+	if (b && !busy) {
+		const mainSub = S.busy.bwMain ? 'Wird umgeschaltet …' : b.enabled ? (b.running ? 'Läuft · ' + lims.length + ' begrenzt · ' + bwMeasured(b) + ' gemessen' : 'Startet nicht' + (b.error ? ': ' + b.error : '')) : 'Pausiert – alle Geräte mit voller Geschwindigkeit';
+		const foSub = S.busy.bwFo ? 'Wird umgeschaltet …' : fo ? 'An – Begrenzung und Live-Tempo wirken nicht' + (b.offload.hw ? ' (auch Hardware)' : '') : 'Aus – Begrenzung und Live-Tempo wirken';
+		h += `<div class="ph-pkglist sw">${swRow('Flow Offloading', foSub, fo, 'bwFo', '')}${swRow('Begrenzung & Live-Tempo', mainSub, !!b.enabled, 'bwMain', '')}</div>`;
+		if (lims.length) h += `<div class="ph-pkglist">` + lims.map((x) => {
+			const d = Net.devices.find((y) => y.mac === macUp(x.mac));
+			const t = '↓ ' + kbitTxt(x.down) + ' · ↑ ' + kbitTxt(x.up);
+			return d ? `<button class="ph-pkgrow" data-a="dev" data-x="${attr(d.id)}"><div class="ph-grow"><b>${esc(d.name)}</b><small class="mono">${esc(t)}</small></div>${icon('next', 16, 'var(--dim)')}</button>`
+				: `<div class="ph-pkgrow"><div class="ph-grow"><b>${esc(x.name || macUp(x.mac))}</b><small class="mono">${esc(t)}</small></div></div>`;
+		}).join('') + '</div>';
+	}
+	if (!b) h += ver ? `<button class="ph-btn primary" data-a="bwInstall"${busy ? ' disabled' : ''}>${spinOr('bwPkg', icon('plus', 18) + '&nbsp; Auf dem Master installieren')}</button>`
+		: '<div class="ph-hint" style="color:var(--warn)">Das Paket ist in dieser App-Version noch nicht enthalten.</div>';
+	else h += `<div class="ph-grid2">${old ? `<button class="ph-btn primary" data-a="bwInstall"${busy ? ' disabled' : ''}>${spinOr('bwPkg', 'Aktualisieren')}</button>` : `<button class="ph-btn" disabled>${icon('check', 18)}&nbsp; Aktuell</button>`}<button class="ph-btn danger" data-a="bwRemove"${busy ? ' disabled' : ''}>Entfernen</button></div>
+		<div class="ph-dim">Auch im Browser einstellbar: LuCI › Dienste › Phantom Bandbreite</div>`;
+	return card('bw', icon('speed', 20, '#0d0b16'), 'var(--cyan)', 'Bandbreite', sub, tg, h);
+}
+/* „gemessen“: nur Geräte zählen, die gerade online sind (sonst mehr als „online“) */
+function bwMeasured(b) {
+	const live = Object.keys(Net.bwLive);
+	if (live.length) return live.filter((m) => Net.devices.some((d) => d.mac === m && d.online)).length;
+	return Math.min(b.measured || 0, Net.devices.filter((d) => d.online && !d.isCudy).length);
+}
 
 VIEWS.about = () => {
 	const ok = Net.routers.filter((r) => fwState(r));
@@ -1644,6 +1848,54 @@ A.logoutYes = () => { closeSheet(); logout(); };
 
 A.devFilter = (x) => { S.devFilter = S.devFilter === x ? 'all' : x; renderSoft(); };
 A.devOff = () => { S.devOff = !S.devOff; renderSoft(); };
+A.pwEye = () => {
+	const L = S.login, f = document.querySelector('form[data-f=login]');
+	L.showPw = !L.showPw;
+	if (f) { f.pw.type = L.showPw ? 'text' : 'password'; const b = f.querySelector('.ph-eye'); if (b) { b.innerHTML = icon(L.showPw ? 'eyeoff' : 'eye', 22); b.setAttribute('aria-label', I18N.t(L.showPw ? 'Passwort verbergen' : 'Passwort anzeigen')); } }
+};
+/* Bandbreite: Änderungen gehen direkt an den Master, die Antwort ist der neue Stand */
+async function bwRun(key, fn, ok) {
+	if (S.busy[key]) return;
+	S.busy[key] = true; renderSoft();
+	try { await fn(); if (ok) toast(ok); } catch (e) { toast(e.message || String(e), true); }
+	S.busy[key] = false; renderSoft();
+}
+A.bwLimit = (x) => {
+	const d = Net.devices.find((y) => y.id === x);
+	if (!d) return;
+	const lim = Net.bwLimit(d.mac);
+	S.bwOpen = S.bwOpen || {}; S.bwDraft = S.bwDraft || {};
+	delete S.bwDraft[d.mac];
+	if ((lim && lim.enabled && (lim.down || lim.up)) || S.bwOpen[d.mac]) {
+		delete S.bwOpen[d.mac];
+		if (lim) bwRun('bw' + d.mac, () => Net.bwUnset(d.mac), 'Begrenzung aufgehoben'); else renderSoft();
+	} else { S.bwOpen[d.mac] = true; renderSoft(); }   // erst Werte eingeben, dann speichern
+};
+A.bwSave = (x) => {
+	const d = Net.devices.find((y) => y.id === x);
+	if (!d) return;
+	const f = document.querySelectorAll(`[data-in=bwIn][data-mac="${d.mac}"]`), dr = { down: '', up: '' };
+	f.forEach((e) => { dr[e.dataset.k] = e.value; });
+	const down = bwParse(dr.down), up = bwParse(dr.up), lim = Net.bwLimit(d.mac);
+	S.bwOpen = S.bwOpen || {}; S.bwOpen[d.mac] = true;   // Schalter bleibt an, auch wenn beides frei ist
+	if (S.bwDraft) delete S.bwDraft[d.mac];
+	if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+	bwRun('bw' + d.mac, () => (down || up ? Net.bwSet(d, down, up) : lim ? Net.bwUnset(d.mac) : Promise.resolve()), down || up ? 'Begrenzung gespeichert' : 'Keine Begrenzung');
+};
+A.pkgOpen = (x) => { S.pkgOpen = S.pkgOpen === x ? '' : x; renderSoft(); };
+A.pkgRefresh = () => { Net.pkgScanAt = 0; Net.pkgList = {}; A.refresh(); };
+A.pkgUpdAll = () => act('pkgAll', async () => {
+	if (Net.caps().helper && Net.agentOld()) await Net.agentInstall();
+	if (Net.bw() && Net.bwOld()) await Net.bwInstall();
+	const todo = Net.routers.filter((r) => { const x = Net.info[r.id]; return x && x.ok && !x.acl && !x.rightsPkg; });
+	for (const r of todo) await Net.rightsInstall(r);
+}, 'Alles aktualisiert');
+A.bwFo = () => { const b = Net.bw(); if (b) bwRun('bwFo', () => Net.bwSetup({ offload: !(b.offload && b.offload.sw) }), b.offload && b.offload.sw ? 'Flow Offloading aus' : 'Flow Offloading an'); };
+A.bwMain = () => { const b = Net.bw(); if (b) bwRun('bwMain', async () => { await Net.bwSetup({ enabled: !b.enabled }); Net.bwPrev = null; Net.bwLive = {}; }, b.enabled ? 'Begrenzung pausiert' : 'Begrenzung läuft'); };
+A.bwInstall = () => { S.bwPkgTxt = Net.bw() ? 'Wird aktualisiert …' : 'Wird installiert …'; act('bwPkg', () => Net.bwInstall(), Net.bw() ? 'Bandbreite aktualisiert' : 'Bandbreite ist installiert'); };
+A.bwRemove = () => openSheet(`<h2>Bandbreite entfernen?</h2><div class="ph-hint">Alle Begrenzungen werden aufgehoben und das Live-Tempo verschwindet aus der App. Flow Offloading bleibt, wie es gerade ist.</div>
+	<button class="ph-btn danger" data-a="bwRemoveYes">Entfernen</button><button class="ph-btn" data-a="sheetClose">Abbrechen</button>`);
+A.bwRemoveYes = () => { closeSheet(); S.bwPkgTxt = 'Wird entfernt …'; act('bwPkg', () => Net.bwRemove(), 'Bandbreite entfernt'); };
 A.logFilter = (x) => { S.logFilter = x; renderSoft(); };
 
 const dev = (id) => Net.devices.find((d) => d.id === id);
@@ -2272,6 +2524,19 @@ document.addEventListener('click', (ev) => {
 });
 document.addEventListener('input', (ev) => {
 	const k = ev.target.dataset && ev.target.dataset.in;
+	if (k === 'bwIn') {
+		// Entwurf merken (überlebt das Neuzeichnen) und den Knopf „Speichern“ freigeben
+		const el = ev.target, mac = el.dataset.mac;
+		const clean = el.value.replace(/[^0-9.,]/g, '');
+		if (clean !== el.value) el.value = clean;
+		S.bwDraft = S.bwDraft || {};
+		const dr = S.bwDraft[mac] || (S.bwDraft[mac] = {});
+		document.querySelectorAll(`[data-in=bwIn][data-mac="${mac}"]`).forEach((e) => { dr[e.dataset.k] = e.value; });
+		const lim = Net.bwLimit(mac), set = lim && lim.enabled;
+		const changed = bwParse(dr.down) !== (set ? lim.down || 0 : 0) || bwParse(dr.up) !== (set ? lim.up || 0 : 0);
+		const btn = el.closest('.ph-bwopts') && el.closest('.ph-bwopts').querySelector('[data-a=bwSave]');
+		if (btn) { btn.disabled = !changed; btn.classList.toggle('primary', changed); btn.innerHTML = changed ? I18N.t('Speichern') : icon('check', 18) + '&nbsp; ' + I18N.t('Gespeichert'); }
+	}
 	if (k === 'devSearch') {
 		S.devSearch = ev.target.value;
 		const box = document.querySelector('[data-list=dev]');

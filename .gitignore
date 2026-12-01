@@ -13,6 +13,7 @@ agent/out/
 *.apk
 !app/www/agent/phantom-agent.apk
 !app/www/agent/phantom-rights.apk
+!app/www/agent/phantom-bandwidth.apk
 rights/out/
 
 # Dependencies and generated files
