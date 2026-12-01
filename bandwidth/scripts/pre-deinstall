@@ -1,0 +1,6 @@
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+/etc/init.d/phantom-bandwidth stop 2>/dev/null
+/etc/init.d/phantom-bandwidth disable 2>/dev/null
+nft delete table inet phantom_bw 2>/dev/null
+exit 0

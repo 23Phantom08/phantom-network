@@ -357,3 +357,90 @@ label.ph-field { display: flex; flex-direction: column; gap: 6px; font-size: 13p
 .ph-ulegend i.proj { background: repeating-linear-gradient(135deg, var(--cyan) 0 3px, transparent 3px 7px); }
 .ph-ulegend i.avg { background: transparent; height: 0; border-top: 1.5px dashed var(--soft); border-radius: 0; vertical-align: 3px; }
 .ph-urow b small { font-size: 10.5px; color: var(--dim); margin-left: 4px; }
+
+/* Passwort-Auge (Anmeldung) */
+.ph-pw { position: relative; display: flex; }
+.ph-pw input { flex: 1; min-width: 0; padding-right: 54px; }
+.ph-eye { position: absolute; right: 2px; top: 2px; width: 44px; height: 44px; border: 0; background: transparent; color: var(--muted); display: flex; align-items: center; justify-content: center; border-radius: 10px; }
+/* Bandbreite: Live-Tempo und Begrenzung */
+.ph-live, .ph-hrow > .ph-live { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ok); }
+.ph-hrow > .ph-h { margin: 0; }
+.ph-store .ph-line { display: flex; gap: 10px; align-items: center; }
+.ph-store .ph-grow { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ph-live i { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); animation: phLive 2s ease-in-out infinite; }
+@keyframes phLive { 50% { opacity: .35; } }
+.ph-bwtot { border-radius: 20px; padding: 14px 16px; background: linear-gradient(135deg, rgba(168, 85, 247, .28), rgba(34, 227, 255, .12)); border: 1px solid rgba(168, 85, 247, .45); display: flex; flex-direction: column; gap: 10px; }
+.ph-bwtot b { display: block; font-size: 22px; }
+.ph-bwtot small, .ph-card small.ph-bwsub { font-size: 12px; color: var(--soft); }
+.ph-bwv { display: flex; flex-direction: column; align-items: flex-end; font-size: 12px; line-height: 1.35; flex: none; white-space: nowrap; }
+.ph-bwv span:first-child { color: var(--cyan); }
+.ph-bwv span:last-child { color: var(--muted); }
+.ph-bwbig { display: block; font-size: 24px; }
+[data-bwdev] small { font-size: 12px; color: var(--soft); }
+.ph-bwchart { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 64px; margin-top: 4px; border-bottom: 1px solid var(--line3); }
+.ph-bwchart i { flex: 1; border-radius: 3px 3px 1px 1px; background: linear-gradient(180deg, var(--cyan), var(--violet)); }
+.ph-bwcap { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(245, 184, 91, .8); }
+.ph-bwopts { display: flex; flex-direction: column; gap: 10px; padding: 4px 0 10px; }
+.ph-bwopts > span { font-size: 13px; color: var(--soft); }
+/* Speicher (USB) */
+.ph-store { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; }
+.ph-store + .ph-store { border-top: 1px solid var(--line); padding-top: 14px; }
+.ph-store b { font-size: 14px; }
+.ph-store .ph-grow small { font-size: 11px; color: var(--muted); }
+.ph-meter { height: 8px; border-radius: 99px; background: rgba(165, 159, 191, .2); overflow: hidden; }
+.ph-meter i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--violet), var(--cyan)); }
+.ph-meter.warn i { background: var(--warn); }
+.ph-usb { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 600; color: var(--cyan); border: 1px solid rgba(34, 227, 255, .5); vertical-align: middle; white-space: nowrap; }
+.ph-usb.warn { color: var(--warn); border-color: rgba(245, 184, 91, .7); }
+
+/* Feinschliff Bandbreite: Liste, Gerät, Familie */
+.ph-bwv { width: 72px; align-items: flex-start; font-size: 10px; line-height: 1.5; }
+.ph-bwv span { white-space: nowrap; }
+.ph-bwv span.zero { color: var(--dim); }
+.ph-sigbox { width: 58px; flex: none; display: flex; justify-content: flex-end; }
+.ph-nameb { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ph-nameb b { min-width: 0; }
+.ph-limb { flex: none; padding: 1px 6px; border-radius: 99px; font-size: 10px; font-weight: 600; color: var(--warn); border: 1px solid rgba(245, 184, 91, .7); font-family: 'JetBrains Mono', monospace; }
+.ph-bwtop { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 0 0; margin: 0; border: 0; border-top: 1px solid var(--line3); background: transparent; color: var(--soft); font: inherit; font-size: 12px; text-align: left; }
+.ph-bwtop span { color: var(--muted); flex: none; }
+.ph-bwtop b { flex: 1; min-width: 0; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-bwtop em { font-style: normal; color: var(--cyan); flex: none; }
+.ph-bwscale { display: flex; justify-content: space-between; font-size: 11px; color: var(--dim); margin-top: 10px; }
+.ph-bwin span { display: flex; align-items: center; gap: 6px; height: 52px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--c); background: var(--input); }
+.ph-bwin span input { flex: 1; min-width: 0; height: auto; border: 0; padding: 0; background: transparent; font-family: 'JetBrains Mono', monospace; font-size: 20px; outline: none; }
+.ph-bwin span small { font-size: 12px; color: var(--dim); }
+.ph-famlive { display: flex; align-items: center; gap: 12px; font-size: 13px; }
+.ph-famlive .ph-live { margin-right: auto; }
+/* Router-Pakete: Übersicht und Karten zum Aufklappen */
+.ph-pkgsum b { font-size: 26px; text-align: center; }
+.ph-pkgsum .ph-grid3 > div { display: flex; flex-direction: column; align-items: center; }
+.ph-pkgok { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 13px; color: var(--ok); }
+.ph-pkg { overflow: hidden; }
+.ph-pkg.open { border-color: var(--line3); }
+.ph-pkghead { width: 100%; display: flex; align-items: center; gap: 12px; padding: 14px 16px; min-height: 72px; border: 0; background: transparent; color: var(--text); text-align: left; font: inherit; }
+.ph-pkghead .ph-ico { width: 46px; height: 46px; border-radius: 14px; }
+.ph-pkghead .ph-grow { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ph-pkghead .ph-grow b { font-size: 16px; font-weight: 600; }
+.ph-pkghead .ph-grow small { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-chev { display: flex; color: var(--dim); }
+.ph-pkgbody { display: flex; flex-direction: column; gap: 12px; padding: 12px 16px 16px; border-top: 1px solid var(--line2); }
+.ph-pkgmeta { display: flex; flex-wrap: wrap; gap: 6px; }
+.ph-pkgmeta span { padding: 3px 8px; border-radius: 99px; border: 1px solid rgba(165, 159, 191, .35); font-size: 11px; color: var(--muted); }
+.ph-pkglist { border-radius: 14px; background: var(--input); }
+.ph-pkglist.sw { padding: 0 12px; }
+.ph-pkgrow { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-height: 56px; border: 0; border-bottom: 1px solid var(--line2); background: transparent; color: var(--text); text-align: left; font: inherit; }
+.ph-pkgrow:last-child { border-bottom: 0; }
+.ph-pkgrow > i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.ph-pkgrow .ph-grow { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ph-pkgrow .ph-grow b { font-size: 14px; font-weight: 600; }
+.ph-pkgrow .ph-grow small { font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ph-card.list .ph-pkgrow { padding: 10px 16px; }
+.ph-pkgssh { display: flex; flex-direction: column; gap: 2px; min-height: 44px; justify-content: center; cursor: pointer; }
+.ph-pkgssh b { font-size: 15px; }
+.ph-pkgssh small { font-size: 12px; color: var(--muted); }
+/* Live-Liste kompakter: Name und Zeile etwas kleiner, „Am meisten gerade“ nicht riesig */
+.ph-devlist .ph-row .ph-grow b { font-size: 13px; }
+.ph-devlist .ph-row .ph-grow small { font-size: 11px; }
+.ph-sigbox small { font-size: 9px !important; }
+.ph-bwtot .ph-bwtop b { display: block; font-size: 13px; font-weight: 600; }
+.ph-bwtot .ph-bwtop em { font-size: 11px; }

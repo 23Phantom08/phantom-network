@@ -155,14 +155,21 @@ const Net = {
 		const inf = { ok: false, wifi: [], board: {}, sys: {}, temp: null };
 		try {
 			const has = (path) => r.call('file', 'stat', { path }).then(() => true, () => false);
-			const [ board, sys, devs, temp, helper, wol, ct, nlbw, rPkg, rSsh ] = await Promise.all([
+			const isM = r === this.master;
+			const [ board, sys, devs, temp, helper, wol, ct, nlbw, rPkg, rSsh, mounts, bwPkg ] = await Promise.all([
 				r.call('system', 'board', {}),
 				r.call('system', 'info', {}),
 				r.call('iwinfo', 'devices', {}).then((x) => Object.assign(x, { aclOk: true })).catch(() => ({ devices: [] })),
 				r.read('/sys/class/thermal/thermal_zone0/temp'),
 				has('/usr/share/phantom/agent.uc'), has('/usr/bin/etherwake'), has('/usr/sbin/conntrack'), has('/usr/sbin/nlbw'),
-				has('/usr/share/rpcd/acl.d/phantom-rights.json'), has('/usr/share/rpcd/acl.d/root.json')
+				has('/usr/share/rpcd/acl.d/phantom-rights.json'), has('/usr/share/rpcd/acl.d/root.json'),
+				r.call('luci', 'getMountPoints', {}).catch(() => null),
+				isM ? has('/usr/share/rpcd/ucode/phantom_bandwidth.uc') : false
 			]);
+			inf.storage = this.parseMounts(mounts);
+			// Bandbreite (Paket „phantom-bandwidth“, nur Master) – ohne Paket bleibt die Funktion ausgeblendet
+			const bw = bwPkg ? await r.call('phantom_bandwidth', 'status', {}).catch(() => null) : null;
+			if (isM) this.bwBundled().catch(() => {});
 			inf.rightsPkg = rPkg; inf.rightsSsh = rSsh;
 			inf.board = board; inf.sys = sys; inf.ok = true;
 			// Netzwerke (Schnittstellen) und Anschlüsse (Ports)
@@ -180,7 +187,7 @@ const Net = {
 			if (cron !== null) this.cron[r.id] = cron;
 			inf.log = this.parseSyslog(log.log || [], r);
 			// Was kann dieser Router? (normales OpenWrt hat den Phantom-Helfer nicht)
-			inf.caps = { helper, wol, conntrack: ct, nlbw };
+			inf.caps = { helper, wol, conntrack: ct, nlbw, bw: bw && bw.offload ? bw : null };
 			// Rechte vollständig? (WLAN-Liste und ARP-Tabelle lesen geht nur mit root.json bzw. Phantom-Firmware)
 			const arp = r === this.master ? this.arpOk : !!(await r.read('/proc/net/arp'));
 			inf.acl = !!devs.aclOk && arp;
@@ -212,6 +219,28 @@ const Net = {
 			if (e.needLogin) inf.needLogin = true;
 		}
 		this.info[r.id] = inf;
+	},
+
+	/* Speicher eines Routers (LuCI getMountPoints): interner Speicher (/overlay) und USB-Sticks/Festplatten */
+	parseMounts(m) {
+		const out = [], seen = new Set();
+		for (const x of (m && m.result) || []) {
+			const usb = /^\/dev\/sd[a-z]/.test(x.device || '');
+			if (!usb && x.mount !== '/overlay') continue;
+			if (seen.has(x.device) || !(x.size > 0)) continue;
+			seen.add(x.device);
+			const used = Math.max(0, x.size - (x.free || 0));
+			const pct = Math.min(100, Math.round(100 * used / x.size));
+			// Warnen: USB ab 90 %, interner Speicher erst ab 95 % – kleine Router liegen dort oft dauerhaft knapp über 90 %
+			out.push({ usb, mount: x.mount, device: x.device, size: x.size, free: x.avail || 0, used, pct, full: pct >= (usb ? 90 : 95) });
+		}
+		return out.sort((a, b) => b.usb - a.usb);
+	},
+	/* Speicher, die fast voll sind (über 90 %) – für den Hinweis auf der Übersicht */
+	fullStorage() {
+		const out = [];
+		for (const r of this.routers) for (const st of ((this.info[r.id] || {}).storage || [])) if (st.full) out.push({ r, st });
+		return out;
 	},
 
 	parseNeigh(out) {
@@ -876,6 +905,20 @@ const Net = {
 		if (r.code || o.code) throw new Error(String(o.stderr || r.stderr || 'Paketverwaltung meldet Fehler ' + (o.code || r.code)).trim().split('\n').pop());
 		return o;
 	},
+	/* Router-Pakete: welche Phantom-Pakete auf den Routern stecken (nur beim Öffnen der Seite, Liste ist groß) */
+	pkgList: {}, pkgScanAt: 0,
+	async pkgScan() {
+		this.pkgScanAt = Date.now();
+		await Promise.all(this.routers.map(async (r) => {
+			const i = this.info[r.id];
+			if (!i || !i.ok) return;
+			try {
+				const res = await r.exec('/usr/libexec/package-manager-call', [ 'list-installed' ], 30000);
+				const arr = JSON.parse(res.stdout || '[]');
+				if (Array.isArray(arr)) this.pkgList[r.id] = arr.filter((p) => p && /phantom/.test(p.name || '')).map((p) => ({ name: p.name, version: String(p.version || '') }));
+			} catch (e) { /* keine Paketverwaltung oder keine Rechte → Bereich bleibt leer */ }
+		}));
+	},
 	async agentInstall() {
 		if (!this.master) throw new Error('Kein Master eingerichtet');
 		await this.pkgInstall(this.master, 'agent/phantom-agent.apk');
@@ -883,9 +926,9 @@ const Net = {
 	/* Router-Rechte als Paket „phantom-rights“ (nur die Rechte-Datei für rpcd) – ersetzt den SSH-Block */
 	async rightsInstall(r) { await this.pkgInstall(r, 'agent/phantom-rights.apk'); },
 	async rightsRemove(r) { await this.agentPm([ 'remove', 'phantom-rights' ], r); await new Promise((res) => setTimeout(res, 5000)); },
-	async pkgInstall(m, file) {
-		const [ apk, key ] = await Promise.all([ this.agentFile(file, true), this.agentFile('agent/phantom-agent.pem') ]);
-		const KEY = '/etc/apk/keys/phantom-agent.pem', PKG = '/tmp/upload.apk';
+	async pkgInstall(m, file, keyFile, keyPath) {
+		const [ apk, key ] = await Promise.all([ this.agentFile(file, true), this.agentFile(keyFile || 'agent/phantom-agent.pem') ]);
+		const KEY = keyPath || '/etc/apk/keys/phantom-agent.pem', PKG = '/tmp/upload.apk';
 		try {
 			await m.call('file', 'write', { path: KEY, data: key });
 			await m.call('file', 'write', { path: PKG, data: apk, base64: true });
@@ -904,6 +947,69 @@ const Net = {
 	async agentRemove() {
 		await this.agentPm([ 'remove', 'phantom-agent' ]);
 		await new Promise((res) => setTimeout(res, 5000));
+	},
+
+	/* ---------- Bandbreite: Paket „phantom-bandwidth“ (nur Master), steckt in der App (www/agent/) ----------
+	   Begrenzt Download/Upload je Gerät und zählt mit (nftables). Signiert mit dem Router-Paket-Schlüssel. */
+	bw() { return this.caps().bw || null; },
+	bwOn() { const b = this.bw(); return !!(b && b.enabled && b.running); },
+	bwVerBundled: null,
+	async bwBundled() {
+		if (this.bwVerBundled == null) this.bwVerBundled = String(await this.agentFile('agent/phantom-bandwidth.ver').catch(() => '')).trim();
+		return this.bwVerBundled;
+	},
+	bwOld() {
+		const b = this.bw(), n = this.bwVerBundled;
+		if (!b || !n) return false;
+		const p = (v) => { const m = String(v).match(/^(\d+)\.(\d+)\.(\d+)(?:-r(\d+))?/); return m ? m.slice(1).map((x) => Number(x || 0)) : null; };
+		const a = p(b.version), c = p(n);
+		if (!a || !c) return false;
+		for (let i = 0; i < 4; i++) if (a[i] !== c[i]) return a[i] < c[i];
+		return false;
+	},
+	bwLimit(mac) { const b = this.bw(); return b ? (b.devices || []).find((x) => macUp(x.mac) === macUp(mac)) || null : null; },
+	async bwInstall() {
+		if (!this.master) throw new Error('Kein Master eingerichtet');
+		await this.pkgInstall(this.master, 'agent/phantom-bandwidth.apk', 'agent/phantom-router.pem', '/etc/apk/keys/phantom-bandwidth-install.pem');
+	},
+	async bwRemove() {
+		await this.agentPm([ 'remove', 'phantom-bandwidth' ]);
+		await new Promise((res) => setTimeout(res, 3000));
+	},
+	/* Aufruf am Master; die Antwort ist der neue Status – direkt übernehmen, ohne alles neu zu laden */
+	async bwCall(method, args) {
+		const st = await this.master.call('phantom_bandwidth', method, args || {}, 30000);
+		if (st && st.error && !st.offload) throw new Error(st.error);
+		const i = this.info[this.master.id];
+		if (st && st.offload && i && i.caps) i.caps.bw = st;
+		return st;
+	},
+	bwSet(d, down, up) { return this.bwCall('set', { mac: d.mac.toLowerCase(), name: d.name || '', down, up, enabled: true }); },
+	bwUnset(mac) { return this.bwCall('remove', { mac: mac.toLowerCase() }); },
+	bwSetup(o) { return this.bwCall('setup', o); },
+	/* Live-Tempo: Zähler zweimal lesen, Differenz durch die Zeit (Bit/s). Verlauf: letzte Minute (30 Werte) */
+	bwLive: {}, bwHist: {}, bwPrev: null,
+	async bwPoll() {
+		const s = await this.master.call('phantom_bandwidth', 'stats', {}, 8000);
+		const p = this.bwPrev;
+		this.bwPrev = s;
+		if (!s || !s.running) { this.bwLive = {}; return; }
+		if (!p || !p.devices) return;
+		const dt = (s.time - p.time) / 1000;
+		if (!(dt > 0.5) || dt > 30) return;     // zu kurz oder zu lange her (App war weg) → nächster Wert
+		const live = {};
+		for (const [ mac, c ] of Object.entries(s.devices || {})) {
+			const o = p.devices[mac];
+			if (!o) continue;
+			// Tabelle neu angelegt → Zähler stehen wieder bei 0, dann diesen Wert auslassen
+			if (c.rx < o.rx || c.tx < o.tx) continue;
+			const M = macUp(mac), v = { down: (c.rx - o.rx) * 8 / dt, up: (c.tx - o.tx) * 8 / dt };
+			live[M] = v;
+			const h = this.bwHist[M] || (this.bwHist[M] = []);
+			h.push(v.down);
+			if (h.length > 30) h.shift();
+		}
+		this.bwLive = live;
 	},
 
 	/* ---------- Zeitgesteuertes über cron (Standard in OpenWrt, wie „Geplante Aufgaben“ in LuCI) ----------

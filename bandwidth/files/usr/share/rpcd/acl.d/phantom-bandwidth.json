@@ -1,0 +1,13 @@
+{
+  "phantom-bandwidth": {
+    "description": "Phantom Bandbreite: Tempo je Geraet lesen, Grenzen setzen",
+    "read": {
+      "ubus": { "phantom_bandwidth": [ "status", "stats" ], "luci-rpc": [ "getHostHints" ] },
+      "uci": [ "phantom_bandwidth" ]
+    },
+    "write": {
+      "ubus": { "phantom_bandwidth": [ "set", "remove", "setup" ] },
+      "uci": [ "phantom_bandwidth" ]
+    }
+  }
+}

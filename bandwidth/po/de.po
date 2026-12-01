@@ -1,0 +1,55 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: de\n"
+
+msgid "Phantom Bandwidth"
+msgstr "Phantom Bandbreite"
+
+msgid "Limit the speed per device and show it live. Same settings as in the Phantom Network app."
+msgstr "Geschwindigkeit je Gerät begrenzen und live anzeigen. Dieselben Einstellungen wie in der App Phantom Network."
+
+msgid "Service enabled"
+msgstr "Dienst aktiv"
+
+msgid "Flow offloading is on – limits and live speed have no effect"
+msgstr "Flow Offloading ist an – Begrenzung und Live-Tempo wirken nicht"
+
+msgid "Flow offloading is off – limits are active"
+msgstr "Flow Offloading ist aus – Begrenzung wirkt"
+
+msgid "Turn off flow offloading"
+msgstr "Flow Offloading ausschalten"
+
+msgid "Turn on flow offloading"
+msgstr "Flow Offloading einschalten"
+
+msgid "Last error: "
+msgstr "Letzter Fehler: "
+
+msgid "unlimited"
+msgstr "frei"
+
+msgid "Device"
+msgstr "Gerät"
+
+msgid "Now ↓ / ↑ Mbit/s"
+msgstr "Gerade ↓ / ↑ Mbit/s"
+
+msgid "Download max."
+msgstr "Download max."
+
+msgid "Upload max."
+msgstr "Upload max."
+
+msgid "Limited"
+msgstr "Begrenzt"
+
+msgid "No devices measured yet"
+msgstr "Noch keine Geräte gemessen"
+
+msgid "Save & Apply"
+msgstr "Speichern & Anwenden"
+
+msgid "Saved and applied."
+msgstr "Gespeichert und angewendet."

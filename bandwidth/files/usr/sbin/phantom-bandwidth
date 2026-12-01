@@ -1,0 +1,291 @@
+#!/usr/bin/ucode -S
+// Phantom Bandbreite – Tempo je Geraet messen und begrenzen (eigene nftables-Tabelle inet phantom_bw)
+//   apply    Tabelle neu aufbauen (Einstellungen + aktuelle Adressen der Geraete)
+//   watch    Dienst: alle <interval> s Adressen nachfuehren, bei Aenderungen neu aufbauen
+//   clear    Tabelle entfernen (alles wieder frei)
+//   status   Einstellungen und Zustand als JSON
+//   stats    Byte-Zaehler je Geraet als JSON (die App rechnet daraus Mbit/s)
+// Upload wird an der MAC-Adresse erkannt, Download an den IP-Adressen des Geraets (IPv4 und IPv6).
+'use strict';
+
+import * as fs from 'fs';
+import * as uci from 'uci';
+import * as ubus from 'ubus';
+
+const VERSION = '1.0.1';
+const T = 'phantom_bw';
+const RUN = '/tmp/phantom-bandwidth';
+const MAC_RE = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
+const V4_RE = /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/;
+const V6_RE = /^[0-9a-f:]+$/;
+
+function sh(cmd) {
+	const p = fs.popen(cmd + ' 2>&1', 'r');
+	if (!p) return { code: -1, out: '' };
+	const out = p.read('all') ?? '';
+	const code = p.close();
+	return { code, out };
+}
+
+function nft_batch(text) {
+	fs.mkdir(RUN);
+	const f = RUN + '/batch.nft';
+	fs.writefile(f, text);
+	const r = sh('nft -f ' + f);
+	if (r.code != 0) fs.writefile(RUN + '/last-error.txt', r.out + '\n----\n' + text);
+	return r;
+}
+
+function config() {
+	const c = uci.cursor();
+	const main = c.get_all('phantom_bandwidth', 'main') ?? {};
+	const devs = {};
+	c.foreach('phantom_bandwidth', 'device', (s) => {
+		const mac = lc(s.mac ?? '');
+		if (!match(mac, MAC_RE)) return;
+		devs[mac] = {
+			name: s.name ?? '',
+			down: max(0, int(s.down ?? 0) || 0),
+			up: max(0, int(s.up ?? 0) || 0),
+			enabled: s.enabled != '0'
+		};
+	});
+	return { enabled: main.enabled != '0', interval: max(5, int(main.interval ?? 15) || 15), devs };
+}
+
+function ip4num(ip) {
+	const p = split(ip ?? '', '.');
+	return length(p) == 4 ? ((int(p[0]) * 256 + int(p[1])) * 256 + int(p[2])) * 256 + int(p[3]) : -1;
+}
+
+function in_wan(nets, ip) {
+	const n = ip4num(ip);
+	if (n < 0) return false;
+	for (let x in nets) {
+		const size = 2 ** (32 - x[1]);
+		if (int(n / size) == int(x[0] / size)) return true;
+	}
+	return false;
+}
+
+/* Schnittstellen mit Standardroute = Internet-Seite: ihre Geraete und IPv4-Netze */
+function wan_side(conn) {
+	const devs = {}, nets = [];
+	const dump = conn?.call('network.interface', 'dump', {});
+	for (let i in (dump?.interface ?? [])) {
+		let def = false;
+		for (let r in (i.route ?? [])) if (r.mask == 0) def = true;
+		if (!def) continue;
+		if (i.l3_device) devs[i.l3_device] = true;
+		if (i.device) devs[i.device] = true;
+		for (let a in (i['ipv4-address'] ?? [])) push(nets, [ ip4num(a.address), int(a.mask) ]);
+	}
+	return { devs, nets };
+}
+
+/* Geraete mit ihren Adressen: Hinweise von LuCI (Leases + Nachbarn) und die ARP-Tabelle */
+function hosts() {
+	const h = {};
+	let add = (mac, ip) => {
+		mac = lc(mac ?? '');
+		if (!match(mac, MAC_RE) || mac == '00:00:00:00:00:00') return;
+		h[mac] ??= { v4: {}, v6: {} };
+		ip = lc(ip ?? '');
+		if (match(ip, V4_RE)) h[mac].v4[ip] = true;
+		else if (index(ip, ':') >= 0 && match(ip, V6_RE) && substr(ip, 0, 4) != 'fe80') h[mac].v6[ip] = true;
+	};
+	const conn = ubus.connect();
+	// Internet-Seite ausnehmen (Modem/Gateway), sonst zaehlt es allen Verkehr
+	const wan = wan_side(conn);
+	const skip = {};
+	for (let line in split(fs.readfile('/proc/net/arp') ?? '', '\n')) {
+		const f = split(trim(line), /\s+/);
+		if (length(f) >= 6 && wan.devs[f[5]]) skip[lc(f[3])] = true;
+	}
+	const add0 = add;
+	add = (mac, ip) => {
+		if (skip[lc(mac ?? '')] || (ip && in_wan(wan.nets, ip))) return;
+		add0(mac, ip);
+	};
+	const hints = conn?.call('luci-rpc', 'getHostHints', {});
+	if (type(hints) == 'object')
+		for (let mac, x in hints) {
+			for (let ip in (x.ipaddrs ?? [])) add(mac, ip);
+			for (let ip in (x.ip6addrs ?? [])) add(mac, ip);
+			if (!length(x.ipaddrs ?? []) && !length(x.ip6addrs ?? [])) add(mac, null);
+		}
+	conn?.disconnect();
+	// ARP: IP  HW  Flags  MAC  Mask  Device
+	for (let line in split(fs.readfile('/proc/net/arp') ?? '', '\n')) {
+		const f = split(trim(line), /\s+/);
+		if (length(f) >= 6 && f[2] != '0x0' && !wan.devs[f[5]]) add(f[3], f[0]);
+	}
+	return h;
+}
+
+function id(mac) { return replace(mac, /:/g, ''); }
+function kbytes(kbit) { return max(1, int(kbit / 8)); }
+
+/* Was die Tabelle braucht: Geraete (sortiert), Grenzen, Adressen */
+function plan(cfg, h) {
+	const macs = {};
+	for (let mac in keys(h)) if (length(keys(h[mac].v4)) || length(keys(h[mac].v6))) macs[mac] = true;
+	for (let mac in keys(cfg.devs)) macs[mac] = true;
+	const list = sort(keys(macs));
+	const devs = [];
+	for (let mac in list) {
+		const d = cfg.devs[mac];
+		const lim = cfg.enabled && d && d.enabled;
+		push(devs, {
+			mac, id: id(mac),
+			down: lim ? d.down : 0, up: lim ? d.up : 0,
+			v4: sort(keys(h[mac]?.v4 ?? {})), v6: sort(keys(h[mac]?.v6 ?? {}))
+		});
+	}
+	return devs;
+}
+
+function spec_of(devs) { return join(';', map(devs, (d) => d.mac + '/' + d.down + '/' + d.up)); }
+function addr_of(devs) { return join(';', map(devs, (d) => d.mac + '=' + join(',', d.v4) + '|' + join(',', d.v6))); }
+
+function elems(devs, field, prefix) {
+	const out = [];
+	for (let d in devs)
+		if (field == 'mac') push(out, d.mac + ' : jump ' + prefix + d.id);
+		else for (let ip in d[field]) push(out, ip + ' : jump ' + prefix + d.id);
+	return out;
+}
+
+function map_def(name, typ, el) {
+	return '\tmap ' + name + ' {\n\t\ttype ' + typ + ' : verdict\n' + (length(el) ? '\t\telements = { ' + join(', ', el) + ' }\n' : '') + '\t}\n';
+}
+
+function limit_rule(kbit) {
+	const k = kbytes(kbit);
+	return '\t\tlimit rate over ' + k + ' kbytes/second burst ' + k + ' kbytes drop\n';
+}
+
+function build(devs) {
+	let r = 'add table inet ' + T + '\ndelete table inet ' + T + '\ntable inet ' + T + ' {\n';
+	for (let d in devs) {
+		r += '\tcounter rx_' + d.id + ' { }\n\tcounter tx_' + d.id + ' { }\n';
+		r += '\tchain d_' + d.id + ' {\n' + (d.down ? limit_rule(d.down) : '') + '\t\tcounter name "rx_' + d.id + '"\n\t}\n';
+		r += '\tchain u_' + d.id + ' {\n' + (d.up ? limit_rule(d.up) : '') + '\t\tcounter name "tx_' + d.id + '"\n\t}\n';
+	}
+	r += map_def('ul', 'ether_addr', elems(devs, 'mac', 'u_'));
+	r += map_def('dl4', 'ipv4_addr', elems(devs, 'v4', 'd_'));
+	r += map_def('dl6', 'ipv6_addr', elems(devs, 'v6', 'd_'));
+	r += '\tchain forward {\n\t\ttype filter hook forward priority filter - 5; policy accept;\n';
+	r += '\t\tether saddr vmap @ul\n\t\tip daddr vmap @dl4\n\t\tip6 daddr vmap @dl6\n\t}\n}\n';
+	return r;
+}
+
+/* nur die Adressen haben sich geaendert: Maps neu fuellen, Zaehler bleiben erhalten */
+function update_addrs(devs) {
+	let r = 'flush map inet ' + T + ' dl4\nflush map inet ' + T + ' dl6\n';
+	const e4 = elems(devs, 'v4', 'd_'), e6 = elems(devs, 'v6', 'd_');
+	if (length(e4)) r += 'add element inet ' + T + ' dl4 { ' + join(', ', e4) + ' }\n';
+	if (length(e6)) r += 'add element inet ' + T + ' dl6 { ' + join(', ', e6) + ' }\n';
+	return r;
+}
+
+function table_exists() { return sh('nft list table inet ' + T).code == 0; }
+
+function clear() {
+	sh('nft delete table inet ' + T);
+	fs.unlink(RUN + '/spec');
+	fs.unlink(RUN + '/addr');
+}
+
+/* einmal anwenden; force = immer komplett neu aufbauen */
+function apply(force) {
+	const cfg = config();
+	fs.mkdir(RUN);
+	const devs = plan(cfg, hosts());
+	const spec = spec_of(devs), addr = addr_of(devs);
+	const exists = table_exists();
+	if (force || !exists || fs.readfile(RUN + '/spec') != spec) {
+		const r = nft_batch(build(devs));
+		if (r.code != 0) return false;
+		fs.writefile(RUN + '/spec', spec);
+		fs.writefile(RUN + '/addr', addr);
+	} else if (fs.readfile(RUN + '/addr') != addr) {
+		const r = nft_batch(update_addrs(devs));
+		if (r.code != 0) return apply(true);
+		fs.writefile(RUN + '/addr', addr);
+	}
+	fs.writefile(RUN + '/applied', '' + time());
+	return true;
+}
+
+function offload() {
+	const c = uci.cursor();
+	let sw = false, hw = false;
+	c.foreach('firewall', 'defaults', (s) => { sw = s.flow_offloading == '1'; hw = s.flow_offloading_hw == '1'; });
+	return { sw, hw };
+}
+
+function now_ms() {
+	const t = clock(true);
+	return t[0] * 1000 + int(t[1] / 1000000);
+}
+
+function stats() {
+	const out = sh('nft list counters table inet ' + T);
+	const devices = {};
+	if (out.code == 0)
+		for (let m in match(out.out, /counter (rx|tx)_([0-9a-f]{12}) \{\s*packets [0-9]+ bytes ([0-9]+)/g)) {
+			const mac = join(':', map(match(m[2], /../g), (x) => x[0]));
+			devices[mac] ??= { rx: 0, tx: 0 };
+			devices[mac][m[1]] = +m[3];
+		}
+	return { time: now_ms(), running: out.code == 0, devices };
+}
+
+/* installierte Paketversion (mit Release) aus der apk-Datenbank – sonst die eingebaute */
+function pkg_version() {
+	const db = fs.readfile('/lib/apk/db/installed') ?? '';
+	const m = match(db, /(^|\n)P:phantom-bandwidth\nV:([^\n]+)/);
+	return m ? m[2] : VERSION;
+}
+
+function status() {
+	const cfg = config();
+	const devices = [];
+	for (let mac, d in cfg.devs) push(devices, { mac, name: d.name, down: d.down, up: d.up, enabled: d.enabled });
+	const running = table_exists();
+	return {
+		version: pkg_version(), enabled: cfg.enabled, running, offload: offload(),
+		measured: running ? length(match(sh('nft list map inet ' + T + ' ul').out, /: jump/g) ?? []) : 0,
+		devices, error: fs.readfile(RUN + '/last-error.txt') ? trim(split(fs.readfile(RUN + '/last-error.txt'), '\n----\n')[0]) : null
+	};
+}
+
+switch (ARGV[0]) {
+case 'apply':
+	fs.unlink(RUN + '/last-error.txt');
+	if (config().enabled) exit(apply(true) ? 0 : 1);
+	clear();
+	break;
+case 'watch':
+	fs.unlink(RUN + '/last-error.txt');
+	while (true) {
+		const cfg = config();
+		if (!cfg.enabled) { clear(); exit(0); }
+		apply(false);
+		sleep(cfg.interval * 1000);
+	}
+	break;
+case 'clear':
+	clear();
+	break;
+case 'status':
+	print(sprintf('%J\n', status()));
+	break;
+case 'stats':
+	print(sprintf('%J\n', stats()));
+	break;
+default:
+	warn('Benutzung: phantom-bandwidth apply|watch|clear|status|stats\n');
+	exit(1);
+}

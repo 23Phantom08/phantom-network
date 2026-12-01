@@ -1,0 +1,13 @@
+{
+  "admin/services/phantom-bandwidth": {
+    "title": "Phantom Bandwidth",
+    "order": 63,
+    "action": {
+      "type": "view",
+      "path": "phantom-bandwidth/main"
+    },
+    "depends": {
+      "acl": [ "phantom-bandwidth" ]
+    }
+  }
+}

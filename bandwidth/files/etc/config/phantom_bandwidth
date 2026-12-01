@@ -1,0 +1,12 @@
+
+config main 'main'
+	option enabled '1'
+	option interval '15'
+
+# Beispiel (Werte in kbit/s, 0 = frei):
+# config device
+#	option mac 'aa:bb:cc:dd:ee:ff'
+#	option name 'Tablet'
+#	option down '5000'
+#	option up '0'
+#	option enabled '1'
