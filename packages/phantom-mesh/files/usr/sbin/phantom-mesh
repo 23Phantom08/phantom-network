@@ -1,0 +1,268 @@
+#!/bin/sh
+# Phantom Mesh - Funk-Anbindung fuer Router ohne Kabel (Master/Slave, WDS).
+# Master (Kabel-Router): verstecktes Backhaul-WLAN am LAN. Access Points verbinden sich nie
+#   untereinander - zwischen den Kabel-Routern laeuft weiterhin nur das Kabel.
+# Slave (z. B. Keller): genau EINE Client-Verbindung (WDS) zum staerksten Master.
+# Einstellungen kommen aus /etc/config/phantom_mesh (LuCI: Dienste -> Phantom Mesh).
+set -eu
+
+VERSION='1.0.4'
+
+log() { printf '%s\n' "$*"; }
+err() { logger -t phantom-mesh "$*"; printf '%s\n' "$*" >&2; }
+valid_name() { case "${1:-}" in ''|*[!A-Za-z0-9_.-]*) return 1;; *) return 0;; esac; }
+valid_vid() { case "${1:-}" in ''|*[!0-9]*) return 1;; esac; [ "$1" -ge 1 ] 2>/dev/null && [ "$1" -le 4094 ] 2>/dev/null; }
+cfg() { uci -q get "phantom_mesh.main.$1" || printf '%s' "${2:-}"; }
+
+backup_wireless() {
+  dir=/etc/phantom-mesh/backups
+  mkdir -p "$dir"
+  [ ! -f /etc/config/wireless ] || cp -p /etc/config/wireless "$dir/wireless.$(date +%Y%m%d-%H%M%S)"
+  ls -1t "$dir"/wireless.* 2>/dev/null | sed -n '11,$p' | while read -r old; do rm -f "$old"; done
+}
+
+get_if() { link_if=$(cfg ifname phlink0); valid_name "$link_if"; }
+
+# Funk-Ports an der Bridge: Slave = das Interface selbst, Master = je Slave <ifname>.staN
+link_ports() {
+  get_if || return 0
+  if [ "$(cfg role)" = master ]; then
+    for d in /sys/class/net/"$link_if".sta*; do [ -e "$d" ] && basename "$d"; done
+  else
+    [ -e "/sys/class/net/$link_if" ] && printf '%s\n' "$link_if"
+  fi
+  return 0
+}
+
+# ---------- Einstellungen anwenden ----------
+
+wl_set() {  # nur schreiben, wenn sich etwas aendert
+  cur=$(uci -q get "wireless.phantom_link.$1" || true)
+  [ "$cur" = "$2" ] && return 0
+  uci set "wireless.phantom_link.$1=$2"
+  changed=1
+}
+
+wl_del() {
+  uci -q get "wireless.phantom_link.$1" >/dev/null 2>&1 || return 0
+  uci delete "wireless.phantom_link.$1"
+  changed=1
+}
+
+sync_config() {
+  changed=0
+  if [ "$(cfg enabled 0)" != 1 ]; then
+    if uci -q get wireless.phantom_link >/dev/null 2>&1; then
+      backup_wireless
+      uci delete wireless.phantom_link
+      uci commit wireless
+      wifi reload
+      log 'Phantom Mesh ausgeschaltet; Backhaul-WLAN entfernt.'
+    fi
+    return 0
+  fi
+
+  role=$(cfg role); radio=$(cfg radio); ssid=$(cfg ssid); key=$(cfg key); network=$(cfg network lan)
+  case "$role" in master|slave) ;; *) err 'Ungueltige Rolle - nichts geaendert.'; return 1 ;; esac
+  valid_name "$radio" && uci -q get "wireless.$radio" >/dev/null || { err "Funkgeraet $radio nicht gefunden - nichts geaendert."; return 1; }
+  valid_name "$ssid" && [ "${#ssid}" -le 32 ] || { err 'Ungueltiger Backhaul-Name - nichts geaendert.'; return 1; }
+  [ "${#key}" -ge 8 ] && [ "${#key}" -le 63 ] || { err 'Passwort muss 8 bis 63 Zeichen lang sein - nichts geaendert.'; return 1; }
+  valid_name "$network" && [ "$(uci -q get "network.$network" || true)" = interface ] || { err "Netzwerk $network fehlt - nichts geaendert."; return 1; }
+  get_if || { err 'Ungueltiger Interface-Name - nichts geaendert.'; return 1; }
+
+  if ! uci -q get wireless.phantom_link >/dev/null 2>&1; then
+    uci set wireless.phantom_link='wifi-iface'
+    changed=1
+  fi
+  [ "$changed" = 0 ] || backup_wireless
+  wl_set device "$radio"
+  wl_set ifname "$link_if"
+  wl_set ssid "$ssid"
+  wl_set encryption sae
+  wl_set key "$key"
+  wl_set network "$network"
+  wl_set wds 1
+  wl_set disabled 0
+  if [ "$role" = master ]; then
+    wl_set mode ap
+    wl_set hidden 1
+  else
+    wl_set mode sta
+    wl_del hidden
+  fi
+  if [ "$changed" = 1 ]; then
+    uci commit wireless
+    wifi reload
+    log "Angewendet: $role auf $radio."
+  fi
+  /usr/sbin/phantom-mesh refresh </dev/null >/dev/null 2>&1 &
+  return 0
+}
+
+# ---------- VLANs ----------
+
+configured_vids_for_bridge() {
+  for section in $(uci show network 2>/dev/null | sed -n 's/^network\.\([^=]*\)=bridge-vlan$/\1/p'); do
+    [ "$(uci -q get "network.${section}.device" || true)" = "$1" ] || continue
+    vid=$(uci -q get "network.${section}.vlan" || true)
+    valid_vid "$vid" && printf '%s\n' "$vid"
+  done | sort -nu
+}
+
+# "vid pvid(0/1)" je VLAN am Port
+port_vlans() {
+  bridge vlan show dev "$1" 2>/dev/null | awk '
+    NR > 1 { v = ""; p = 0
+      for (i = 1; i <= NF; i++) { if (v == "" && $i ~ /^[0-9]+$/) v = $i; if ($i == "PVID") p = 1 }
+      if (v != "") print v, p }'
+}
+
+selected_vids() {
+  [ "$(cfg vlan_sync 0)" = 1 ] || return 0
+  uci -q get phantom_mesh.main.vlans 2>/dev/null | tr ' ' '\n' | while read -r v; do valid_vid "$v" && echo "$v"; done
+  return 0
+}
+
+sync_port() {
+  port=$1
+  master=$(bridge link show dev "$port" 2>/dev/null | sed -n 's/.* master \([^ ]*\).*/\1/p' | head -n1)
+  [ -n "$master" ] || return 1
+  if ! ip -d link show dev "$master" 2>/dev/null | grep -Eq 'vlan_filtering[[:space:]]+1'; then
+    [ -z "$(selected_vids)" ] && return 0
+    err "$port: Bridge $master ohne VLAN-Filter - VLAN-Trunk nicht moeglich."
+    return 1
+  fi
+  allowed=$(configured_vids_for_bridge "$master")
+  want=''
+  for v in $(selected_vids); do
+    case " $(echo $allowed) " in *" $v "*) want="$want $v" ;; esac
+  done
+  pvid=$(port_vlans "$port" | awk '$2 == 1 { print $1; exit }')
+  # nicht mehr gewuenschte getaggte VLANs entfernen (Heimnetz/PVID bleibt immer)
+  for old in $(port_vlans "$port" | awk '$2 == 0 { print $1 }'); do
+    case " $want " in *" $old "*) ;; *) bridge vlan del dev "$port" vid "$old" 2>/dev/null || true ;; esac
+  done
+  for v in $want; do
+    [ "$v" = "${pvid:-}" ] && continue
+    bridge vlan add dev "$port" vid "$v" 2>/dev/null || { err "$port: VLAN $v konnte nicht gesetzt werden."; return 1; }
+  done
+  return 0
+}
+
+vlan_sync() {
+  [ "$(cfg enabled 0)" = 1 ] || return 0
+  rc=0
+  for p in $(link_ports); do sync_port "$p" || rc=1; done
+  return "$rc"
+}
+
+# Nach Boot, WLAN-Reload, neuem Slave oder geaenderter Auswahl: wiederholen, bis die Ports bereit sind
+refresh_wait() {
+  [ "$(cfg enabled 0)" = 1 ] || return 0
+  lockdir=/var/lock/phantom-mesh-refresh.lock
+  mkdir -p /var/lock
+  mkdir "$lockdir" 2>/dev/null || return 0
+  trap 'rmdir "$lockdir" 2>/dev/null || true' 0 HUP INT TERM
+  i=0
+  while [ "$i" -lt 30 ]; do
+    if [ -n "$(link_ports)" ] && vlan_sync; then return 0; fi
+    i=$((i + 1)); sleep 2
+  done
+  # Master ohne verbundenen Slave: kein Fehler - sobald einer kommt, setzt der Hotplug die VLANs
+  if [ "$(cfg role)" = master ] && [ -z "$(link_ports)" ]; then return 0; fi
+  err 'VLANs nach 60 s nicht gesetzt; Funkverbindung pruefen.'
+  return 1
+}
+
+# ---------- Status fuer LuCI (JSON) ----------
+
+dbm() { printf '%s' "$1" | sed -n 's/^[^-0-9]*\(-\{0,1\}[0-9]\{1,3\}\).*/\1/p'; }
+
+status_json() {
+  # jshn vertraegt "set -eu" nicht (ungesetzte Variablen) – sonst bricht der Status sofort ab
+  set +eu
+  . /usr/share/libubox/jshn.sh
+  json_init
+  json_add_string version "$VERSION"
+  json_add_boolean enabled "$( [ "$(cfg enabled 0)" = 1 ] && echo 1 || echo 0 )"
+  json_add_string role "$(cfg role)"
+  json_add_string ssid "$(cfg ssid)"
+  state=off
+  get_if || link_if=phlink0
+  if [ "$(cfg enabled 0)" = 1 ]; then
+    state=inactive
+    if iw dev "$link_if" info >/dev/null 2>&1; then
+      chan=$(iw dev "$link_if" info 2>/dev/null | sed -n 's/.*channel \([0-9]*\) (\([0-9]*\) MHz).*/\1 \2/p' | head -n1)
+      [ -z "$chan" ] || { json_add_int channel "${chan%% *}"; json_add_int freq "${chan##* }"; }
+    fi
+  fi
+
+  json_add_array conns
+  if [ "$state" != off ] && [ -e "/sys/class/net/$link_if" ]; then
+    if [ "$(cfg role)" = master ]; then
+      state=ready
+      # mit WDS haengt jeder Slave an einem eigenen Interface phlink0.staN – dort steht er in der Liste
+      for d in "$link_if" $(link_ports); do iw dev "$d" station dump 2>/dev/null; done | awk '
+        /^Station/ { if (m != "" && !seen[m]++) print m, s, r, t; m = $2; s = ""; r = ""; t = "" }
+        /^[[:space:]]*signal:/ { s = $2 }
+        /^[[:space:]]*tx bitrate:/ { r = $3 }
+        /^[[:space:]]*connected time:/ { t = $3 }
+        END { if (m != "" && !seen[m]++) print m, s, r, t }' > /tmp/phantom-mesh.st
+      while read -r mac sig rate since; do
+        json_add_object ""
+        json_add_string mac "$mac"
+        sv=$(dbm "${sig:-}"); json_add_int signal "${sv:--100}"
+        json_add_string rate "${rate:-}"
+        json_add_int since "${since:-0}"
+        json_add_boolean current 1
+        json_close_object
+      done < /tmp/phantom-mesh.st
+      rm -f /tmp/phantom-mesh.st
+    else
+      cur=$(iw dev "$link_if" link 2>/dev/null | sed -n 's/^Connected to \([0-9a-f:]*\).*/\1/p')
+      [ -n "$cur" ] && state=connected || state=searching
+      since=$(iw dev "$link_if" station dump 2>/dev/null | sed -n 's/.*connected time:[[:space:]]*\([0-9]*\).*/\1/p' | head -n1)
+      rate=$(iw dev "$link_if" link 2>/dev/null | sed -n 's/.*tx bitrate: \([0-9.]*\).*/\1/p' | head -n1)
+      # Master in Reichweite aus den letzten Suchergebnissen (keine neue Suche, keine Unterbrechung)
+      iw dev "$link_if" scan dump 2>/dev/null | awk -v want="$(cfg ssid)" '
+        /^BSS / { if (b != "" && id == want) print b, s; b = substr($2, 1, 17); s = ""; id = "" }
+        /^[[:space:]]*signal:/ { s = $2 }
+        /^[[:space:]]*SSID:/ { id = $2 }
+        END { if (b != "" && id == want) print b, s }' > /tmp/phantom-mesh.sc
+      if [ -n "$cur" ] && ! grep -q "^$cur " /tmp/phantom-mesh.sc; then
+        echo "$cur $(iw dev "$link_if" link 2>/dev/null | sed -n 's/.*signal: \(-[0-9]*\).*/\1/p')" >> /tmp/phantom-mesh.sc
+      fi
+      while read -r mac sig; do
+        json_add_object ""
+        json_add_string mac "$mac"
+        sv=$(dbm "${sig:-}"); json_add_int signal "${sv:--100}"
+        if [ "$mac" = "$cur" ]; then
+          json_add_boolean current 1
+          json_add_string rate "${rate:-}"
+          json_add_int since "${since:-0}"
+        else
+          json_add_boolean current 0
+        fi
+        json_close_object
+      done < /tmp/phantom-mesh.sc
+      rm -f /tmp/phantom-mesh.sc
+    fi
+  fi
+  json_close_array
+  json_add_string state "$state"
+
+  active=$(for p in $(link_ports); do port_vlans "$p" | awk '{ print $1 }'; done | sort -nu)
+  json_add_array vlans
+  for v in $active; do json_add_int '' "$v"; done
+  json_close_array
+  json_dump
+}
+
+case "${1:-status}" in
+  version) printf '%s\n' "$VERSION" ;;
+  sync) sync_config ;;
+  refresh) refresh_wait ;;
+  vlan-sync) vlan_sync ;;
+  status-json) status_json ;;
+  *) log 'Aufruf: phantom-mesh {version|sync|refresh|vlan-sync|status-json}'; exit 2 ;;
+esac

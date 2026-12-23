@@ -1,0 +1,21 @@
+#!/bin/sh /etc/rc.common
+# Phantom Sync: richtet den Sync-Zugang ein; verteilt auf dem Master nach Aenderungen nur, wenn "auto" an ist.
+START=96
+USE_PROCD=1
+
+start_service() {
+	/usr/sbin/phantom-sync setup
+}
+
+# kein reload_service: "reload" startet neu und meldet dabei die Trigger passend zu Rolle/auto neu an
+
+service_triggers() {
+	# alles in EINER Trigger-Liste (procd_open_trigger darf verschachtelt werden)
+	procd_open_trigger
+	procd_add_reload_trigger "phantom_sync"
+	# nur wenn "Automatisch verteilen" an ist – sonst nur ueber "Jetzt verteilen"
+	if [ "$(uci -q get phantom_sync.main.role)" = master ] && [ "$(uci -q get phantom_sync.main.auto)" = 1 ]; then
+		procd_add_config_trigger "config.change" "dhcp" /usr/sbin/phantom-sync push-bg
+	fi
+	procd_close_trigger
+}

@@ -162,7 +162,7 @@ const Net = {
 				r.call('iwinfo', 'devices', {}).then((x) => Object.assign(x, { aclOk: true })).catch(() => ({ devices: [] })),
 				r.read('/sys/class/thermal/thermal_zone0/temp'),
 				has('/usr/share/phantom/agent.uc'), has('/usr/bin/etherwake'), has('/usr/sbin/conntrack'), has('/usr/sbin/nlbw'),
-				has('/usr/share/rpcd/acl.d/phantom-rights.json'), has('/usr/share/rpcd/acl.d/root.json'),
+				has('/usr/share/rpcd/acl.d/phantom-rights.json').then(async (x) => x && { old: !(await has('/usr/share/phantom/pkg/phantom-rights/version')) }), has('/usr/share/rpcd/acl.d/root.json'),
 				r.call('luci', 'getMountPoints', {}).catch(() => null),
 				isM ? has('/usr/share/rpcd/ucode/phantom_bandwidth.uc') : false
 			]);
@@ -170,7 +170,8 @@ const Net = {
 			// Bandbreite (Paket „phantom-bandwidth“, nur Master) – ohne Paket bleibt die Funktion ausgeblendet
 			const bw = bwPkg ? await r.call('phantom_bandwidth', 'status', {}).catch(() => null) : null;
 			if (isM) this.bwBundled().catch(() => {});
-			inf.rightsPkg = rPkg; inf.rightsSsh = rSsh;
+			// Rechte-Paket: alte Art (noch in der Paketverwaltung → blockiert Firmware-Updates) braucht ein Update
+			inf.rightsPkg = !!rPkg; inf.rightsOld = !!(rPkg && rPkg.old); inf.rightsSsh = rSsh;
 			inf.board = board; inf.sys = sys; inf.ok = true;
 			// Netzwerke (Schnittstellen) und Anschlüsse (Ports)
 			const [ ifd, devst ] = await Promise.all([
@@ -877,9 +878,9 @@ const Net = {
 	   Installation wie „Paket hochladen“ in der Weboberfläche: Paket nach /tmp/upload.apk,
 	   dann die Paketverwaltung des Routers. Das Paket ist mit eigenem Schlüssel signiert;
 	   der öffentliche Schlüssel liegt nur während der Installation auf dem Router. */
-	AGENT_VER: '1.2.1',
+	AGENT_VER: '1.2.2',
 	// was die neue Zähler-Version bringt (Hinweis auf der Übersicht)
-	AGENT_NEWS: 'erkennt Geräte am Kabel hinter Access Points und ausgeschaltete Geräte zuverlässiger.',
+	AGENT_NEWS: 'blockiert keine Firmware-Updates mehr und übersteht sie selbst.',
 	agentVer() { return (this.today && this.today.ver) || ''; },
 	agentOld() {
 		const a = fwParse(this.agentVer()), b = fwParse(this.AGENT_VER);
@@ -905,34 +906,88 @@ const Net = {
 		if (r.code || o.code) throw new Error(String(o.stderr || r.stderr || 'Paketverwaltung meldet Fehler ' + (o.code || r.code)).trim().split('\n').pop());
 		return o;
 	},
-	/* Router-Pakete: welche Phantom-Pakete auf den Routern stecken (nur beim Öffnen der Seite, Liste ist groß) */
+	/* Router-Pakete: welche Phantom-Pakete auf den Routern stecken (nur beim Öffnen der Seite, Liste ist groß).
+	   Phantom-Pakete lösen sich nach der Installation von der Paketverwaltung (sonst scheitern Firmware-Updates)
+	   und stehen dann unter /usr/share/phantom/pkg/<name>/version. Steht eins noch in der Paketverwaltung,
+	   ist es die alte Art (legacy) und braucht ein Update. */
 	pkgList: {}, pkgScanAt: 0,
 	async pkgScan() {
 		this.pkgScanAt = Date.now();
+		this.extraLoad().catch(() => {});
 		await Promise.all(this.routers.map(async (r) => {
 			const i = this.info[r.id];
 			if (!i || !i.ok) return;
+			const out = {};
+			try {
+				const ls = await r.call('file', 'list', { path: '/usr/share/phantom/pkg' });
+				await Promise.all((ls.entries || []).filter((e) => e.type === 'directory' || e.type === 'dir' || !e.type).map(async (e) => {
+					const v = String(await r.read('/usr/share/phantom/pkg/' + e.name + '/version')).trim();
+					if (v) out[e.name] = { name: e.name, version: v, legacy: false };
+				}));
+			} catch (e) { /* noch keine Phantom-Pakete neuer Art */ }
 			try {
 				const res = await r.exec('/usr/libexec/package-manager-call', [ 'list-installed' ], 30000);
 				const arr = JSON.parse(res.stdout || '[]');
-				if (Array.isArray(arr)) this.pkgList[r.id] = arr.filter((p) => p && /phantom/.test(p.name || '')).map((p) => ({ name: p.name, version: String(p.version || '') }));
-			} catch (e) { /* keine Paketverwaltung oder keine Rechte → Bereich bleibt leer */ }
+				if (Array.isArray(arr)) for (const p of arr) if (p && /phantom/.test(p.name || '')) out[p.name] = { name: p.name, version: String(p.version || ''), legacy: true };
+			} catch (e) { /* keine Paketverwaltung oder keine Rechte */ }
+			this.pkgList[r.id] = Object.values(out);
 		}));
 	},
+	// Phantom-Pakete alter Art (noch in der Paketverwaltung) auf einem Router
+	pkgLegacy(r) { return (this.pkgList[r.id] || []).filter((p) => p.legacy); },
+	/* Weitere Phantom-Pakete für jeden Router – stecken wie Rechte/Bandbreite in der App (www/agent/) */
+	EXTRA: [
+		{ name: 'luci-app-phantom-sync', title: 'Phantom Sync', sub: 'Leases und Hostnamen vom Master auf alle Router', icon: 'link' },
+		{ name: 'luci-app-phantom-wlan', title: 'Phantom WLAN', sub: 'WLANs vom Master auf alle Router', icon: 'wifi', needs: 'luci-app-phantom-sync' },
+		{ name: 'luci-app-phantom-mesh', title: 'Phantom Mesh', sub: 'Funk-Anbindung für Router ohne Kabel', icon: 'hub' },
+		{ name: 'luci-theme-phantom', title: 'Phantom Theme', sub: 'Weboberfläche im Phantom-Design', icon: 'eye' }
+	],
+	extraVers: {},
+	async extraLoad() {
+		await Promise.all(this.EXTRA.map(async (p) => {
+			if (this.extraVers[p.name] == null) this.extraVers[p.name] = String(await this.agentFile('agent/' + p.name + '.ver').catch(() => '')).trim();
+		}));
+	},
+	// Versionen mit Release vergleichen: „1.2.1-r2“
+	verCmp(a, b) {
+		const p = (v) => { const m = String(v || '').match(/^(\d+)\.(\d+)(?:\.(\d+))?(?:-r(\d+))?/); return m ? [ +m[1], +m[2], +(m[3] || 0), +(m[4] || 1) ] : [ 0, 0, 0, 0 ]; };
+		const x = p(a), y = p(b);
+		for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] - y[i];
+		return 0;
+	},
+	// Zustand eines weiteren Pakets auf einem Router: null = nicht installiert
+	extraOn(r, name) {
+		const p = (this.pkgList[r.id] || []).find((x) => x.name === name);
+		if (!p) return null;
+		const nv = this.extraVers[name];
+		return { version: p.version, legacy: p.legacy, old: p.legacy || (!!nv && this.verCmp(p.version, nv) < 0) };
+	},
+	async extraInstall(r, name) { await this.pkgInstall(r, 'agent/' + name + '.apk'); },
+	async extraRemove(r, name) { await this.pkgRemove(r, name); },
 	async agentInstall() {
 		if (!this.master) throw new Error('Kein Master eingerichtet');
 		await this.pkgInstall(this.master, 'agent/phantom-agent.apk');
 	},
 	/* Router-Rechte als Paket „phantom-rights“ (nur die Rechte-Datei für rpcd) – ersetzt den SSH-Block */
 	async rightsInstall(r) { await this.pkgInstall(r, 'agent/phantom-rights.apk'); },
-	async rightsRemove(r) { await this.agentPm([ 'remove', 'phantom-rights' ], r); await new Promise((res) => setTimeout(res, 5000)); },
+	async rightsRemove(r) { await this.pkgRemove(r, 'phantom-rights'); },
+	/* Installation wie „Paket hochladen“ in der Weboberfläche. Das Paket löst sich danach selbst von der
+	   Paketverwaltung (Dateien bleiben, Firmware-Updates laufen durch) – darauf wird gewartet. */
 	async pkgInstall(m, file, keyFile, keyPath) {
-		const [ apk, key ] = await Promise.all([ this.agentFile(file, true), this.agentFile(keyFile || 'agent/phantom-agent.pem') ]);
-		const KEY = keyPath || '/etc/apk/keys/phantom-agent.pem', PKG = '/tmp/upload.apk';
+		const name = file.replace(/^.*\//, '').replace(/\.apk$/, '');
+		const [ apk, key ] = await Promise.all([ this.agentFile(file, true), this.agentFile(keyFile || 'agent/phantom-router.pem') ]);
+		const KEY = keyPath || '/etc/apk/keys/phantom-install.pem', PKG = '/tmp/upload.apk';
 		try {
 			await m.call('file', 'write', { path: KEY, data: key });
 			await m.call('file', 'write', { path: PKG, data: apk, base64: true });
-			await this.agentPm([ 'install', PKG ], m);
+			await this.pinLegacy(m);
+			try { await this.agentPm([ 'install', PKG ], m); } catch (e) {
+				// Pakete laden beim Installieren die Router-Rechte neu – dabei reißt die Antwort ab, obwohl alles geklappt hat
+				if (/Software/.test(e.message)) throw e;
+				await new Promise((res) => setTimeout(res, 4000));
+				const has = (p) => m.call('file', 'stat', { path: p }).then(() => true, () => false);
+				if (!await has('/usr/share/phantom/pkg/' + name + '/version') && !await has('/lib/apk/packages/' + name + '.list')) throw e;
+			}
 		} catch (e) {
 			if (e.ubus === 6) throw new Error('Der Router erlaubt keine Paket-Installation (in der Weboberfläche fehlt „Software“)');
 			throw e;
@@ -940,14 +995,39 @@ const Net = {
 			await m.call('file', 'remove', { path: KEY }).catch(() => {});
 			await m.call('file', 'remove', { path: PKG }).catch(() => {});
 		}
+		// warten, bis sich das Paket von der Paketverwaltung gelöst hat (höchstens 40 s)
+		// Fehler (Router lädt gerade die Rechte neu) zählt als „noch da“ – weiter warten
+		const stat = (p) => m.call('file', 'stat', { path: p }).then(() => true, (e) => !(e && e.ubus === 4));
+		for (let t = 0; t < 20 && await stat('/lib/apk/packages/' + name + '.list'); t++) await new Promise((res) => setTimeout(res, 2000));
 		await new Promise((res) => setTimeout(res, 5000));   // Router lädt die neuen Leserechte
 		// Schlüssel sicher wieder weg (falls das Aufräumen in den Neustart der Rechte fiel)
-		if (await m.call('file', 'stat', { path: KEY }).then(() => true, () => false)) await m.call('file', 'remove', { path: KEY }).catch(() => {});
+		if (await stat(KEY)) await m.call('file', 'remove', { path: KEY }).catch(() => {});
+		this.pkgScanAt = 0;
 	},
-	async agentRemove() {
-		await this.agentPm([ 'remove', 'phantom-agent' ]);
+	// alte Phantom-Pakete fest in /etc/apk/world eintragen – sonst räumt die Paketverwaltung sie beim Update
+	// eines anderen Pakets als überflüssig ab (z. B. Sync, wenn WLAN nicht mehr davon abhängt)
+	async pinLegacy(m) {
+		try {
+			const res = await m.exec('/usr/libexec/package-manager-call', [ 'list-installed' ], 30000);
+			const names = (JSON.parse(res.stdout || '[]') || []).map((p) => p && p.name).filter((n) => /phantom/.test(n || ''));
+			if (!names.length) return;
+			const world = String(await m.read('/etc/apk/world').catch(() => ''));
+			const have = new Set(world.split('\n').map((x) => x.trim()));
+			const add = names.filter((n) => !have.has(n));
+			if (add.length) await m.call('file', 'write', { path: '/etc/apk/world', data: world.replace(/\n?$/, '\n') + add.join('\n') + '\n' });
+		} catch (e) { /* ohne Paketverwaltung nichts zu tun */ }
+	},
+	/* Entfernen: neue Art über das mitgelieferte Skript, alte Art über die Paketverwaltung */
+	async pkgRemove(r, name) {
+		const un = '/usr/share/phantom/pkg/' + name + '/uninstall';
+		if (await r.call('file', 'stat', { path: un }).then(() => true, () => false)) {
+			const res = await r.exec(un, [], 60000);
+			if (res.code) throw new Error(String(res.stdout || res.stderr || 'Fehler ' + res.code).trim().split('\n').pop());
+		} else await this.agentPm([ 'remove', name ], r);
 		await new Promise((res) => setTimeout(res, 5000));
+		this.pkgScanAt = 0;
 	},
+	async agentRemove() { await this.pkgRemove(this.master, 'phantom-agent'); },
 
 	/* ---------- Bandbreite: Paket „phantom-bandwidth“ (nur Master), steckt in der App (www/agent/) ----------
 	   Begrenzt Download/Upload je Gerät und zählt mit (nftables). Signiert mit dem Router-Paket-Schlüssel. */
@@ -970,12 +1050,9 @@ const Net = {
 	bwLimit(mac) { const b = this.bw(); return b ? (b.devices || []).find((x) => macUp(x.mac) === macUp(mac)) || null : null; },
 	async bwInstall() {
 		if (!this.master) throw new Error('Kein Master eingerichtet');
-		await this.pkgInstall(this.master, 'agent/phantom-bandwidth.apk', 'agent/phantom-router.pem', '/etc/apk/keys/phantom-bandwidth-install.pem');
+		await this.pkgInstall(this.master, 'agent/phantom-bandwidth.apk');
 	},
-	async bwRemove() {
-		await this.agentPm([ 'remove', 'phantom-bandwidth' ]);
-		await new Promise((res) => setTimeout(res, 3000));
-	},
+	async bwRemove() { await this.pkgRemove(this.master, 'phantom-bandwidth'); },
 	/* Aufruf am Master; die Antwort ist der neue Status – direkt übernehmen, ohne alles neu zu laden */
 	async bwCall(method, args) {
 		const st = await this.master.call('phantom_bandwidth', method, args || {}, 30000);

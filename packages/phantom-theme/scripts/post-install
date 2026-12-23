@@ -1,0 +1,10 @@
+#!/bin/sh
+# Theme anmelden und als Standard setzen (beim ersten Installieren)
+uci -q batch <<-EOF
+	set luci.themes.Phantom=/luci-static/phantom
+	set luci.main.mediaurlbase=/luci-static/phantom
+	commit luci
+EOF
+rm -f /tmp/luci-indexcache* 2>/dev/null
+rm -rf /tmp/luci-modulecache 2>/dev/null
+exit 0

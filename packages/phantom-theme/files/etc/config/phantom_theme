@@ -1,0 +1,6 @@
+# Phantom Theme – Einstellungen
+#   nav_type: 'mega-menu' (Menü oben, Standard), 'dropdown' oder 'sidebar' (Seitenleiste – erst ab breiten Bildschirmen sinnvoll)
+#   toolbar_enabled: '0'/'1' (schwebende Schnellzugriff-Knöpfe)
+config theme 'theme'
+	option nav_type 'mega-menu'
+	option toolbar_enabled '0'

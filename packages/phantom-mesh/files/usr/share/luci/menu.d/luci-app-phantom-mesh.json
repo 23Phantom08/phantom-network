@@ -1,0 +1,14 @@
+{
+  "admin/services/phantom-mesh": {
+    "title": "Phantom Mesh",
+    "order": 60,
+    "action": {
+      "type": "view",
+      "path": "phantom-mesh/status"
+    },
+    "depends": {
+      "acl": [ "luci-app-phantom-mesh" ],
+      "uci": { "phantom_mesh": true }
+    }
+  }
+}

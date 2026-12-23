@@ -1,0 +1,12 @@
+#!/bin/sh
+# Update: Auswahl des Nutzers nicht ueberschreiben, nur Theme-Eintrag sicherstellen
+uci -q get luci.themes.Phantom >/dev/null || { uci set luci.themes.Phantom=/luci-static/phantom; uci commit luci; }
+# einmalig (2.0.1): Seitenleiste aus 2.0.0 auf Menue oben umstellen – passt auf Handy und Tablet besser
+if [ -z "$(uci -q get phantom_theme.theme.migrated_201)" ]; then
+	[ "$(uci -q get phantom_theme.theme.nav_type)" = sidebar ] && uci -q set phantom_theme.theme.nav_type=mega-menu
+	uci -q set phantom_theme.theme.migrated_201=1
+	uci -q commit phantom_theme
+fi
+rm -f /tmp/luci-indexcache* 2>/dev/null
+rm -rf /tmp/luci-modulecache 2>/dev/null
+exit 0

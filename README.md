@@ -24,7 +24,7 @@ The app talks directly to your routers through the same interface the OpenWrt we
 - **Network** – map of all routers with their connected devices, Wi‑Fi networks on all routers, guest Wi‑Fi with QR code and timer, night mode, speed test, ping/traceroute, Wi‑Fi channel scan and channel suggestion for 2.4 GHz (radios carrying a mesh link are left alone)
 - **Firewall** – read‑only view of port forwards, rules and zones
 - **Routers** – system info, ports, storage (internal and USB with usage, warning when almost full), firmware update check (newer release in the same OpenWrt branch), backups to a folder of your choice, restart
-- **Router packages** – overview of all app packages with status and “update all”; install or remove the permission package (per router or on all at once), the daily limit counter and the bandwidth package, no SSH needed
+- **Router packages** – overview of all app packages with status and “update all”; install, update or remove every package per router (permissions, daily limit counter, bandwidth, Sync, Wi‑Fi, wireless link and LuCI theme), no SSH needed. The packages never block a firmware update through LuCI (Attended Sysupgrade)
 - **Device log** – connections, roaming between routers and bands, new devices and IP assignments from all routers
 - **VPN** – WireGuard server on the master: create phone access with QR code, switch the tunnel on this phone
 - **Notifications** – background check about every 15 minutes (over plain HTTP only on Wi‑Fi, LAN or VPN, never over mobile data): new devices, errors, routers offline, firmware updates, daily limit reached (with “+30 min” action)
@@ -41,9 +41,13 @@ The app talks directly to your routers through the same interface the OpenWrt we
 | Part | Where it runs | What it does |
 |---|---|---|
 | `app/` | Android phone | Capacitor app (plain HTML/CSS/JS, no framework) plus a small native plugin for HTTPS pinning, notifications, fingerprint and backups |
-| `rights/` | every router | `phantom-rights` package: only the rpcd permission file the app needs |
-| `agent/` | master router | optional `phantom-agent` package (ucode service): counts usage time and data per device for daily limits and usage statistics, and cuts running connections when a device gets blocked |
-| `bandwidth/` | master router | optional `phantom-bandwidth` package (nftables + ucode): speed limit and live speed per device, with its own LuCI page (Services → Phantom Bandwidth) |
+| `packages/phantom-rights/` | every router | `phantom-rights` package: only the rpcd permission file the app needs |
+| `packages/phantom-agent/` | master router | optional `phantom-agent` package (ucode service): counts usage time and data per device for daily limits and usage statistics, and cuts running connections when a device gets blocked |
+| `packages/phantom-bandwidth/` | master router | optional `phantom-bandwidth` package (nftables + ucode): speed limit and live speed per device, with its own LuCI page (Services → Phantom Bandwidth) |
+| `packages/phantom-sync/` | every router | optional `luci-app-phantom-sync`: static leases and host names are kept on the master only, the other routers take them over (Services → Phantom Sync) |
+| `packages/phantom-wlan/` | every router | optional `luci-app-phantom-wlan` (needs Sync): Wi‑Fi networks are set up on the master only, the other routers add missing ones and take over password and on/off (Services → Phantom WLAN) |
+| `packages/phantom-mesh/` | routers without a cable | optional `luci-app-phantom-mesh`: wireless link (WDS) with VLAN trunk for a router that cannot be wired (Services → Phantom Mesh) |
+| `packages/phantom-theme/` | any router | optional `luci-theme-phantom`: LuCI theme in the app's design (dark/light) |
 
 Profiles, pauses, schedules and limits are stored as normal firewall rules in the router's UCI configuration, so every phone with the app sees the same state. The agent package ships inside the app and is installed with one tap (Family → profile → set up daily limit).
 
@@ -53,6 +57,7 @@ Profiles, pauses, schedules and limits are stored as normal firewall rules in th
 - The app signs in as `root`. On stock OpenWrt some ubus calls are not allowed for `root` over RPC. The app installs the small `phantom-rights` package (one ACL file) on every router with one tap (More → Router packages) – no SSH needed. For routers without a package manager there is an equivalent SSH snippet.
 - Optional: the `phantom-agent` package on the master (installed from within the app) for daily limits and usage statistics. It also cuts running connections when a device gets paused – without it, a pause only affects new connections.
 - Optional: the `phantom-bandwidth` package on the master (More → Router packages) for speed limits and live speed. Flow offloading has to be off for it to work – the app shows the state and switches it with one tap.
+- Firmware updates through LuCI (Attended Sysupgrade) keep working: the update server does not know these packages, so each one detaches itself from the package manager right after installing. Its files stay and are kept across firmware updates (`/lib/upgrade/keep.d`). Packages installed with an older app version show up as “Update” under More → Router packages.
 
 ## Project layout
 
@@ -61,9 +66,7 @@ docs/screenshots/   screenshots for this README (demo data)
 app/                Capacitor project
   www/              the app itself (index.html, js/, css/, fonts, agent package)
   android/          Android project incl. native plugin (de.phantomnetwork.app)
-agent/              phantom-agent package for the master router
-rights/             phantom-rights package (router permissions)
-bandwidth/          phantom-bandwidth package (speed limit and live speed)
+packages/           router packages (one folder each) and their build script, see packages/README.md
 build.sh            APK build script (runs inside the container)
 docker-compose.yml  build container
 ```

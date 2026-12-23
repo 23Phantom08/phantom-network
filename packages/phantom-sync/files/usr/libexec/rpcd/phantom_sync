@@ -1,0 +1,23 @@
+#!/bin/sh
+# rpcd-Plugin Phantom Sync
+#   status / push  – fuer die LuCI-Seite (Admin)
+#   apply          – fuer den Master (Benutzer phantom-sync darf NUR diese Methode)
+B=/usr/sbin/phantom-sync
+case "${1:-}" in
+	list)
+		echo '{"status":{},"push":{"leases":true,"dns":true},"apply":{"hosts":[],"domains":[]}}'
+		;;
+	call)
+		case "${2:-}" in
+			status) "$B" status-json 2>/dev/null || echo '{"error":"Status nicht verfuegbar"}' ;;
+			push)
+				# Auswahl aus dem Dialog (true/false), fehlt sie, gilt die Einstellung
+				in=$(cat)
+				b() { case "$(echo "$in" | jsonfilter -e "@.$1" 2>/dev/null)" in true|1) echo 1 ;; false|0) echo 0 ;; esac; }
+				"$B" push-bg "$(b leases)" "$(b dns)"; echo '{"started":true}' ;;
+			apply) "$B" apply 2>/dev/null || echo '{"ok":false,"error":"Uebernehmen fehlgeschlagen"}' ;;
+			*) echo '{"error":"Unbekannte Methode"}' ;;
+		esac
+		;;
+esac
+exit 0

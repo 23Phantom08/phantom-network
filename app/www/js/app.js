@@ -530,6 +530,12 @@ VIEWS.home = () => {
 	} else if (S.agentDone && Date.now() - S.agentDone < 4000) {
 		body += `<div class="ph-banner ok"><div class="ph-line">${icon('check', 22, 'var(--ok)')}<div style="flex:1"><b>Tageslimit-Zähler aktualisiert</b><small>Auf dem ${esc(Net.master.name || 'Master')} läuft jetzt Version <span class="mono">${esc(Net.agentVer() || Net.AGENT_VER)}</span>.</small></div></div></div>`;
 	}
+	// Updates für die übrigen Router-Pakete (Rechte, Bandbreite) – das Tageslimit hat seinen eigenen Hinweis oben
+	const oldR = Net.routers.filter((r) => Net.info[r.id] && Net.info[r.id].rightsOld).length, oldBw = !!(Net.bw() && Net.bwOld());
+	const oldX = Net.EXTRA.filter((p) => Net.routers.some((r) => { const o = Net.info[r.id] && Net.info[r.id].ok && Net.extraOn(r, p.name); return o && o.old; })).map((p) => p.title);
+	if (!Net.pkgScanAt && !S.busy.pkgScan && Net.routers.some((r) => Net.info[r.id] && Net.info[r.id].ok)) { S.busy.pkgScan = true; Net.pkgScan().finally(() => { S.busy.pkgScan = false; renderSoft(); }); }
+	if ((oldR || oldBw || oldX.length) && !S.pkgLater) body += `<div class="ph-banner info"><div class="ph-line">${icon('refresh', 22, 'var(--cyan)')}<div style="flex:1"><b>Updates für Router-Pakete</b><small>${[ oldR ? (oldR === 1 ? 'Rechte auf 1 Router' : 'Rechte auf ' + oldR + ' Routern') : '', oldBw ? 'Bandbreite' : '', ...oldX ].filter(Boolean).join(' · ')} – danach laufen Firmware-Updates wieder durch</small></div></div>
+		<div class="ph-grid2"><button class="ph-btn small primary" data-a="pkgUpdAll">${spinOr('pkgAll', 'Jetzt installieren')}</button><button class="ph-btn small" data-a="pkgLater">Später</button></div></div>`;
 	if (fwUp.length) body += `<div class="ph-banner info"><div class="ph-line">${icon('refresh', 22, 'var(--cyan)')}<div style="flex:1"><b>Firmware-Update: OpenWrt ${esc(Net.fwUpdate(fwUp[0]))}</b><small>${fwUp.length === 1 ? esc(fwUp[0].name || fwUp[0].host) : fwUp.length + ' Router'} · installieren über die Weboberfläche</small></div></div><button class="ph-btn small" data-a="push" data-x="cudys">Ansehen</button></div>`;
 	if (need.length) body += `<div class="ph-banner warn"><div class="ph-line">${icon('router', 22, 'var(--warn)')}<div style="flex:1"><b>${need.length === 1 ? esc(need[0].name || need[0].host) + (Net.info[need[0].id].needLogin ? ' braucht ein Passwort' : ' antwortet nicht') : need.length + ' Router brauchen Aufmerksamkeit'}</b><small>Daten dieser Router fehlen gerade</small></div></div><button class="ph-btn small" data-a="push" data-x="cudys">Router &amp; Anmeldungen</button></div>`;
 	for (const { r, st } of Net.fullStorage()) body += `<div class="ph-banner warn"><div class="ph-line">${icon(st.usb ? 'usb' : 'disk', 22, 'var(--warn)')}<div style="flex:1"><b>${st.usb ? 'USB-Speicher fast voll' : 'Interner Speicher fast voll'}</b><small>${esc(r.name || r.host)} · ${st.pct} % belegt · noch ${fmtBytes(st.free)} frei</small></div></div><button class="ph-btn small" data-a="cudy" data-x="${attr(r.id)}">Speicher ansehen</button></div>`;
@@ -1651,10 +1657,16 @@ VIEWS.helper = () => {
 	const noPkg = reach.filter((x) => !x.i.rightsPkg);
 	const withPkg = reach.filter((x) => x.i.rightsPkg);
 	const run = S.busy.rights;
-	const busyAny = run || S.busy.agent || S.busy.bwPkg || S.busy.pkgAll;
+	const busyAny = run || S.busy.agent || S.busy.bwPkg || S.busy.pkgAll || S.busy.x;
 	// Zustand je Paket: ok / upd (Handlung nötig) / off (nicht installiert)
 	const has = Net.caps().helper, aOld = has && Net.agentOld(), b = Net.bw(), bOld = Net.bwOld();
-	const st = { rights: missing.length ? 'upd' : 'ok', agent: !has ? 'off' : aOld ? 'upd' : 'ok', bw: !b ? 'off' : bOld ? 'upd' : 'ok' };
+	const oldRights = reach.filter((x) => x.i.rightsOld);
+	const st = { rights: missing.length || oldRights.length ? 'upd' : 'ok', agent: !has ? 'off' : aOld ? 'upd' : 'ok', bw: !b ? 'off' : bOld ? 'upd' : 'ok' };
+	// weitere Phantom-Pakete: aus = nirgends installiert, Update = irgendwo alt
+	for (const p of Net.EXTRA) {
+		const ons = reach.map(({ r }) => Net.extraOn(r, p.name)).filter(Boolean);
+		st['x-' + p.name] = !ons.length ? 'off' : ons.some((o) => o.old) ? 'upd' : 'ok';
+	}
 	const n = (k) => Object.values(st).filter((x) => x === k).length;
 	let body = `<div class="ph-bwtot ph-pkgsum"><div class="ph-grid3">
 		<div><b class="mono" style="color:var(--ok)">${n('ok')}</b><small>aktiv</small></div>
@@ -1672,9 +1684,10 @@ VIEWS.helper = () => {
 	const list = routers.map(({ r, i }) => {
 		const live = run && S.rightsAt === r.id;
 		const s = live ? 'run' : !i || !i.ok ? 'off' : i.acl ? 'ok' : 'miss';
-		const how = i && i.ok ? (i.rightsPkg ? ' · Paket' : i.rightsSsh ? ' · per SSH' : i.acl ? ' · Firmware' : '') : '';
+		const how = i && i.ok ? (i.rightsPkg ? (i.rightsOld ? ' · Paket (Update nötig – blockiert Firmware-Updates)' : ' · Paket') : i.rightsSsh ? ' · per SSH' : i.acl ? ' · Firmware' : '') : '';
 		const sub = s === 'run' ? 'Paket wird geändert …' : s === 'off' ? 'nicht erreichbar' : s === 'ok' ? 'Vollständig' + how : 'Es fehlt: ' + (i.aclMissing || []).join(', ');
 		const right = s === 'run' ? '<div class="ph-spin"></div>' : s === 'off' ? tag('off', 'offline')
+			: i.rightsOld ? `<button class="ph-btn small primary" style="flex:none" data-a="rightsOne" data-x="${attr(r.id)}"${run ? ' disabled' : ''}>Update</button>`
 			: i.rightsPkg ? `<button class="ph-btn small danger" style="flex:none" data-a="rightsOneRm" data-x="${attr(r.id)}"${run ? ' disabled' : ''}>Entfernen</button>`
 			: `<button class="ph-btn small primary" style="flex:none" data-a="rightsOne" data-x="${attr(r.id)}"${run ? ' disabled' : ''}>${i.acl ? '+ Paket' : 'Installieren'}</button>`;
 		return `<div class="ph-pkgrow"><i style="background:${s === 'ok' ? 'var(--ok)' : s === 'run' ? 'var(--cyan)' : s === 'off' ? 'var(--dim)' : 'var(--warn)'}"></i><div class="ph-grow"><b>${esc(r.name || r.host)}</b><small>${esc(sub)}</small></div>${right}</div>`;
@@ -1684,7 +1697,7 @@ VIEWS.helper = () => {
 		`<div class="ph-hint">Gibt der App die Rechte, die sie auf jedem Router braucht. Pro Router einzeln oder alle auf einmal.</div>
 		${meta('phantom-rights', 'alle Router')}
 		<div class="ph-pkglist">${list}</div>
-		<div class="ph-grid2">${noPkg.length && !run ? `<button class="ph-btn primary" data-a="rightsInstall">Alle installieren (${noPkg.length})</button>` : `<button class="ph-btn" disabled>${run ? '<div class="ph-spin"></div>' : icon('check', 18) + '&nbsp; Überall'}</button>`}
+		<div class="ph-grid2">${(noPkg.length || oldRights.length) && !run ? `<button class="ph-btn primary" data-a="rightsInstall">${noPkg.length ? 'Alle installieren' : 'Alle aktualisieren'} (${noPkg.length + oldRights.length})</button>` : `<button class="ph-btn" disabled>${run ? '<div class="ph-spin"></div>' : icon('check', 18) + '&nbsp; Überall'}</button>`}
 		${withPkg.length && !run ? `<button class="ph-btn danger" data-a="rightsRemove">Alle entfernen</button>` : '<button class="ph-btn" disabled>Nirgends installiert</button>'}</div>`);
 	// 2. Tageslimit-Zähler (nur Master)
 	body += card('agent', icon('clock', 20, '#0d0b16'), 'var(--violet)', 'Tageslimit-Zähler', S.busy.agent ? 'Bitte warten …' : 'Nutzungszeit & Tageslimits',
@@ -1695,21 +1708,30 @@ VIEWS.helper = () => {
 		: `<div class="ph-grid2">${aOld ? `<button class="ph-btn primary" data-a="agentInstall">${spinOr('agent', 'Aktualisieren')}</button>` : `<button class="ph-btn" disabled>${icon('check', 18)}&nbsp; Aktuell</button>`}<button class="ph-btn danger" data-a="agentRemove">Entfernen</button></div>`}`);
 	// 3. Bandbreite (nur Master)
 	body += bwHelperCard(card, meta);
-	// Weitere Phantom-Pakete auf den Routern (nur Info)
-	const NAMES = { 'luci-theme-phantom': 'Phantom Theme', 'luci-app-phantom-mesh': 'Phantom Mesh', 'luci-app-phantom-sync': 'Phantom Sync', 'luci-app-phantom-wlan': 'Phantom WLAN' };
-	const SKIP = /^phantom-(rights|agent|bandwidth)$/;
-	const others = {};
-	for (const { r } of reach) for (const p of Net.pkgList[r.id] || []) {
-		if (SKIP.test(p.name)) continue;
-		(others[p.name] = others[p.name] || { vers: new Set(), on: [] }).on.push(r.name || r.host);
-		others[p.name].vers.add(p.version);
-	}
+	// 4. Weitere Phantom-Pakete (je Router installieren, aktualisieren, entfernen)
 	const scanned = reach.filter(({ r }) => Net.pkgList[r.id]).length;
-	const keys = Object.keys(others).sort();
-	if (keys.length) body += `<div class="ph-h" style="padding:6px 4px 0">AUF DEN ROUTERN AUSSERDEM</div>
-		<div class="ph-card list">${keys.map((k) => { const o = others[k]; return `<div class="ph-pkgrow"><div class="ph-grow"><b>${esc(NAMES[k] || k)}</b><small class="mono">${esc([ ...o.vers ].join(' / '))}</small></div><small class="ph-sub">${o.on.length === scanned ? 'alle' : esc(o.on.join(', '))}</small></div>`; }).join('')}</div>
-		<div class="ph-dim">Nur zur Info – diese Pakete kommen über den Phantom Store oder die Weboberfläche.</div>`;
-	else if (S.busy.pkgScan && !scanned) body += '<div class="ph-dim"><div class="ph-spin" style="display:inline-block;vertical-align:middle"></div>&nbsp; Pakete auf den Routern werden gelesen …</div>';
+	if (!scanned && S.busy.pkgScan) body += '<div class="ph-dim"><div class="ph-spin" style="display:inline-block;vertical-align:middle"></div>&nbsp; Pakete auf den Routern werden gelesen …</div>';
+	for (const p of Net.EXTRA) {
+		const nv = Net.extraVers[p.name] || '';
+		let anyOn = 0, anyOld = 0;
+		const rows = routers.map(({ r, i }) => {
+			const on = i && i.ok ? Net.extraOn(r, p.name) : null;
+			if (on) { anyOn++; if (on.old) anyOld++; }
+			const key = r.id + '|' + p.name;
+			const s = S.busy.x && S.xAt === key ? 'run' : !i || !i.ok ? 'off' : !on ? 'none' : on.old ? 'upd' : 'ok';
+			const sub = s === 'run' ? 'Paket wird geändert …' : s === 'off' ? 'nicht erreichbar' : s === 'none' ? 'nicht installiert'
+				: on.legacy ? on.version + ' · alte Art – blockiert Firmware-Updates' : on.old ? on.version + ' → ' + nv : on.version;
+			const dis = S.busy.x || busyAny ? ' disabled' : '';
+			const right = s === 'run' ? '<div class="ph-spin"></div>' : s === 'off' ? tag('off', 'offline')
+				: s === 'none' ? `<button class="ph-btn small primary" style="flex:none" data-a="xInst" data-x="${attr(key)}"${dis}>Installieren</button>`
+				: s === 'upd' ? `<button class="ph-btn small primary" style="flex:none" data-a="xInst" data-x="${attr(key)}"${dis}>Update</button>`
+				: `<button class="ph-btn small danger" style="flex:none" data-a="xRm" data-x="${attr(key)}"${dis}>Entfernen</button>`;
+			return `<div class="ph-pkgrow"><i style="background:${s === 'ok' ? 'var(--ok)' : s === 'run' ? 'var(--cyan)' : s === 'upd' ? 'var(--warn)' : 'var(--dim)'}"></i><div class="ph-grow"><b>${esc(r.name || r.host)}</b><small>${esc(sub)}</small></div>${right}</div>`;
+		}).join('');
+		body += card('x-' + p.name, icon(p.icon, 20, '#0d0b16'), 'var(--cyan)', p.title, p.sub,
+			!anyOn ? tag('off', 'aus') : anyOld ? tag('warn', 'Update') : tag('ok', 'aktuell'),
+			`${meta(p.name, nv, p.needs ? 'braucht Phantom Sync' : '')}<div class="ph-pkglist">${rows}</div>`);
+	}
 	body += `<details class="ph-card pad" style="display:block"><summary class="ph-pkgssh"><b>SSH-Block</b><small>Nur für Router ohne Paketverwaltung</small></summary>
 		<div style="display:flex;flex-direction:column;gap:10px;margin-top:8px"><div class="ph-hint">Der Block legt die Rechte-Datei <span class="mono">root.json</span> an und trägt sie in <span class="mono">/etc/sysupgrade.conf</span> ein, damit sie ein Firmware-Update übersteht.</div>
 		<div class="ph-hint">1. Per SSH auf den Router (z. B. <span class="mono">ssh root@${esc(Net.master ? Net.master.host : '')}</span>)<br>2. Block kopieren, einfügen, Enter<br>3. Auf jedem Router wiederholen, dann hier neu prüfen</div>
@@ -1887,8 +1909,11 @@ A.pkgRefresh = () => { Net.pkgScanAt = 0; Net.pkgList = {}; A.refresh(); };
 A.pkgUpdAll = () => act('pkgAll', async () => {
 	if (Net.caps().helper && Net.agentOld()) await Net.agentInstall();
 	if (Net.bw() && Net.bwOld()) await Net.bwInstall();
-	const todo = Net.routers.filter((r) => { const x = Net.info[r.id]; return x && x.ok && !x.acl && !x.rightsPkg; });
+	const todo = Net.routers.filter((r) => { const x = Net.info[r.id]; return x && x.ok && ((!x.acl && !x.rightsPkg) || x.rightsOld); });
 	for (const r of todo) await Net.rightsInstall(r);
+	// weitere Phantom-Pakete, wo sie alt sind (Sync vor WLAN – Reihenfolge wie in Net.EXTRA)
+	for (const p of Net.EXTRA) for (const r of Net.routers) { const on = Net.info[r.id] && Net.info[r.id].ok && Net.extraOn(r, p.name); if (on && on.old) await Net.extraInstall(r, p.name); }
+	await Net.pkgScan();
 }, 'Alles aktualisiert');
 A.bwFo = () => { const b = Net.bw(); if (b) bwRun('bwFo', () => Net.bwSetup({ offload: !(b.offload && b.offload.sw) }), b.offload && b.offload.sw ? 'Flow Offloading aus' : 'Flow Offloading an'); };
 A.bwMain = () => { const b = Net.bw(); if (b) bwRun('bwMain', async () => { await Net.bwSetup({ enabled: !b.enabled }); Net.bwPrev = null; Net.bwLive = {}; }, b.enabled ? 'Begrenzung pausiert' : 'Begrenzung läuft'); };
@@ -2208,6 +2233,28 @@ A.agentInstall = () => act('agent', () => Net.agentInstall(), 'Tageslimit ist ei
 // Hinweis auf der Übersicht: Update direkt installieren bzw. bis zum nächsten Start ausblenden
 A.agentUpdate = () => act('agent', async () => { await Net.agentInstall(); S.agentDone = Date.now(); setTimeout(renderSoft, 4100); });
 A.agentLater = () => { S.agentLater = true; renderSoft(); };
+A.pkgLater = () => { S.pkgLater = true; renderSoft(); };
+/* weitere Phantom-Pakete je Router: data-x = "<Router-ID>|<Paket>" */
+const xSplit = (x) => { const k = String(x).lastIndexOf('|'); const r = Net.byId(x.slice(0, k)); const p = Net.EXTRA.find((e) => e.name === x.slice(k + 1)); return r && p ? { r, p } : null; };
+A.xInst = (x) => {
+	const o = xSplit(x);
+	if (!o) return;
+	const up = !!Net.extraOn(o.r, o.p.name);
+	act('x', async () => { S.xAt = x; renderSoft(); try { await Net.extraInstall(o.r, o.p.name); } finally { S.xAt = null; await Net.pkgScan().catch(() => {}); } },
+		o.p.title + ' auf ' + (o.r.name || o.r.host) + (up ? ' aktualisiert' : ' installiert'));
+};
+A.xRm = (x) => {
+	const o = xSplit(x);
+	if (!o) return;
+	openSheet(`<h2>${esc(o.p.title)} von ${esc(o.r.name || o.r.host)} entfernen?</h2><div class="ph-hint">Die Einstellungen bleiben auf dem Router erhalten.</div>
+	<button class="ph-btn danger" data-a="xRmYes" data-x="${attr(x)}">Entfernen</button><button class="ph-btn" data-a="sheetClose">Abbrechen</button>`);
+};
+A.xRmYes = (x) => {
+	closeSheet();
+	const o = xSplit(x);
+	if (!o) return;
+	act('x', async () => { S.xAt = x; renderSoft(); try { await Net.extraRemove(o.r, o.p.name); } finally { S.xAt = null; await Net.pkgScan().catch(() => {}); } }, o.p.title + ' von ' + (o.r.name || o.r.host) + ' entfernt');
+};
 /* ein einzelner Router */
 const rightsRun = (r, fn, ok) => act('rights', async () => { S.rightsAt = r.id; renderSoft(); try { await fn(r); } finally { S.rightsAt = null; } }, ok);
 A.rightsOne = (x) => { const r = Net.byId(x); if (r) rightsRun(r, (y) => Net.rightsInstall(y), 'Rechte-Paket auf ' + (r.name || r.host) + ' installiert'); };
@@ -2236,7 +2283,7 @@ A.rightsRemoveYes = () => { closeSheet(); act('rights', async () => {
 }, (n) => n === 1 ? 'Paket von 1 Router entfernt' : 'Paket von ' + n + ' Routern entfernt'); };
 /* Rechte-Paket auf jedem erreichbaren Router ohne Paket, nacheinander */
 A.rightsInstall = () => act('rights', async () => {
-	const todo = Net.routers.filter((r) => { const i = Net.info[r.id]; return i && i.ok && !i.rightsPkg; });
+	const todo = Net.routers.filter((r) => { const i = Net.info[r.id]; return i && i.ok && (!i.rightsPkg || i.rightsOld); });
 	const bad = [];
 	for (const r of todo) {
 		S.rightsAt = r.id; renderSoft();

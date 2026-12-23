@@ -1,0 +1,12 @@
+{
+  "luci-app-phantom-mesh": {
+    "description": "Phantom Mesh: Status lesen, eigene Einstellungen schreiben",
+    "read": {
+      "ubus": { "phantom_mesh": [ "status" ] },
+      "uci": [ "phantom_mesh", "network", "wireless" ]
+    },
+    "write": {
+      "uci": [ "phantom_mesh" ]
+    }
+  }
+}

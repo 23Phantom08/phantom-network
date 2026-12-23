@@ -1,0 +1,11 @@
+#!/bin/sh
+# Theme abmelden; war es aktiv, zurueck auf das Standard-Theme
+uci -q delete luci.themes.Phantom
+if [ "$(uci -q get luci.main.mediaurlbase)" = "/luci-static/phantom" ]; then
+	if [ -d /www/luci-static/bootstrap ]; then uci set luci.main.mediaurlbase=/luci-static/bootstrap
+	else uci set luci.main.mediaurlbase="$(uci -q show luci.themes | sed -n "1s/^[^=]*='\{0,1\}\([^']*\)'\{0,1\}$/\1/p")"; fi
+fi
+uci commit luci
+rm -f /tmp/luci-indexcache* 2>/dev/null
+rm -rf /tmp/luci-modulecache 2>/dev/null
+exit 0

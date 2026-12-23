@@ -1,0 +1,8 @@
+#!/bin/sh
+/etc/init.d/phantom-sync disable 2>/dev/null
+/etc/init.d/phantom-sync stop 2>/dev/null
+# Sync-Zugang entfernen
+if uci -q get rpcd.phantom_sync >/dev/null; then uci -q delete rpcd.phantom_sync; uci commit rpcd; fi
+sed -i '/^phantom-sync:/d' /etc/passwd /etc/shadow 2>/dev/null
+rm -f /etc/phantom-sync.pwsum
+exit 0
