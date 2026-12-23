@@ -1,0 +1,21 @@
+#!/bin/sh
+# rpcd-Plugin Phantom WLAN (nur fuer die LuCI-Seite)
+B=/usr/sbin/phantom-wlan
+case "${1:-}" in
+	list)
+		echo '{"status":{},"check":{},"push":{"ssids":[]}}'
+		;;
+	call)
+		case "${2:-}" in
+			status) "$B" status-json 2>/dev/null || echo '{"error":"Status nicht verfuegbar"}' ;;
+			check) "$B" check-bg; echo '{"started":true}' ;;
+			push)
+				mkdir -p /tmp/phantom-wlan
+				f=/tmp/phantom-wlan/sel.$$
+				jsonfilter -e '@.ssids[*]' > $f 2>/dev/null
+				"$B" push-bg $f; echo '{"started":true}' ;;
+			*) echo '{"error":"Unbekannte Methode"}' ;;
+		esac
+		;;
+esac
+exit 0

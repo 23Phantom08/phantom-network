@@ -1,0 +1,13 @@
+{
+  "admin/services/phantom-wlan": {
+    "title": "Phantom WLAN",
+    "order": 62,
+    "action": {
+      "type": "view",
+      "path": "phantom-wlan/main"
+    },
+    "depends": {
+      "acl": [ "luci-app-phantom-wlan" ]
+    }
+  }
+}

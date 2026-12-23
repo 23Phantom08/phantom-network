@@ -1,0 +1,16 @@
+#!/bin/sh /etc/rc.common
+# Wendet /etc/config/phantom_mesh an: beim Start und nach "Speichern & Anwenden" in LuCI.
+START=95
+USE_PROCD=1
+
+start_service() {
+	/usr/sbin/phantom-mesh sync
+}
+
+reload_service() {
+	/usr/sbin/phantom-mesh sync
+}
+
+service_triggers() {
+	procd_add_reload_trigger "phantom_mesh"
+}

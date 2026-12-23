@@ -1,0 +1,8 @@
+#!/bin/sh
+# Nur das konfigurierte Netz: nach ifup/ifupdate VLANs an den Funk-Ports erneut setzen.
+[ "${ACTION:-}" = ifup ] || [ "${ACTION:-}" = ifupdate ] || exit 0
+[ "$(uci -q get phantom_mesh.main.enabled || echo 0)" = 1 ] || exit 0
+[ "$(uci -q get phantom_mesh.main.vlan_sync || echo 0)" = 1 ] || exit 0
+[ "${INTERFACE:-}" = "$(uci -q get phantom_mesh.main.network || echo lan)" ] || exit 0
+/usr/sbin/phantom-mesh refresh </dev/null >/dev/null 2>&1 &
+exit 0

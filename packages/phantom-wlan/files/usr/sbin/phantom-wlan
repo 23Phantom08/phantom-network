@@ -1,0 +1,150 @@
+#!/bin/sh
+# Phantom WLAN – WLANs des Masters an die anderen Router verteilen (Transport: Phantom Sync).
+#   check        alle WLANs probeweise schicken (nichts wird geaendert) – zeigt, was je Router passieren wuerde
+#   push FILE    die WLANs aus FILE (eine SSID pro Zeile) verteilen, Auswahl merken, danach neu pruefen
+#   check-bg / push-bg FILE   dasselbe im Hintergrund
+#   status-json  Status fuer die LuCI-Seite
+VERSION=1.0.1
+RUN=/tmp/phantom-wlan
+SYNC=/usr/sbin/phantom-sync
+SRUN=/tmp/phantom-sync
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+mkdir -p $RUN
+
+role() { uci -q get phantom_sync.main.role; }
+# Trenner der internen Liste: Steuerzeichen statt "|" – das darf in WLAN-Passwort und -Name vorkommen
+SEP=$(printf '\001')
+
+# WLANs des Masters: ssid band network encryption key disabled hidden isolate, getrennt durch $SEP (je Funk-Band eine Zeile)
+radio_band() {
+	local b; b=$(uci -q get wireless."$1".band)
+	[ -n "$b" ] || case "$(uci -q get wireless."$1".hwmode)" in *a) b=5g ;; *) b=2g ;; esac
+	echo "$b"
+}
+list_iface() {
+	local s=$1 mode ssid dev net enc key dis hid iso
+	config_get mode "$s" mode ap; config_get ssid "$s" ssid; config_get dev "$s" device
+	[ "$mode" = ap ] && [ "$s" != phantom_link ] && [ -n "$ssid" ] || return 0
+	config_get net "$s" network; net=${net%% *}
+	config_get enc "$s" encryption none; config_get key "$s" key
+	config_get dis "$s" disabled 0; config_get hid "$s" hidden 0; config_get iso "$s" isolate 0
+	printf "%s$SEP%s$SEP%s$SEP%s$SEP%s$SEP%s$SEP%s$SEP%s\n" "$ssid" "$(radio_band "$dev")" "$net" "$enc" "$key" "$dis" "$hid" "$iso" >> $RUN/wlans.$$
+}
+read_wlans() {
+	: > $RUN/wlans.$$
+	config_load wireless
+	config_foreach list_iface wifi-iface
+	mv $RUN/wlans.$$ $RUN/wlans
+}
+
+payload() { # dry(0|1) [Auswahldatei]
+	json_init
+	json_add_boolean dry "$1"
+	json_add_array wlan
+	while IFS="$SEP" read -r ssid band net enc key dis hid iso; do
+		[ -z "$2" ] || grep -qxF "$ssid" "$2" || continue
+		json_add_object ""
+		json_add_string ssid "$ssid"; json_add_string band "$band"; json_add_string network "$net"
+		json_add_string encryption "$enc"; json_add_string key "$key"
+		json_add_string disabled "$dis"; json_add_string hidden "$hid"; json_add_string isolate "$iso"
+		json_close_object
+	done < $RUN/wlans
+	json_close_array
+	json_dump
+	json_cleanup
+}
+
+check() {
+	[ "$(role)" = master ] || return 0
+	touch $RUN/running
+	read_wlans
+	payload 1 > $RUN/check.json
+	$SYNC send $RUN/check.json wlancheck
+	rm -f $RUN/check.json $RUN/running
+}
+
+push() { # Auswahldatei
+	[ "$(role)" = master ] || return 0
+	touch $RUN/running
+	# Auswahl merken
+	uci -q delete phantom_wlan.main.ssid
+	while IFS= read -r ssid; do [ -n "$ssid" ] && uci add_list phantom_wlan.main.ssid="$ssid"; done < "$1"
+	uci set phantom_wlan.main.init=1; uci commit phantom_wlan
+	read_wlans
+	payload 0 "$1" > $RUN/push.json
+	$SYNC send $RUN/push.json wlan && date +%s > $RUN/last
+	rm -f $RUN/push.json "$1"
+	# danach zeigen, wie es jetzt aussieht (WLAN laedt dort erst ein paar Sekunden spaeter neu)
+	sleep 5
+	read_wlans
+	payload 1 > $RUN/check.json
+	$SYNC send $RUN/check.json wlancheck
+	rm -f $RUN/check.json $RUN/running
+}
+
+add_sel() { json_add_string "" "$1"; }
+
+status_json() {
+	local r; r=$(role); [ -n "$r" ] || r=slave
+	if [ "$r" = master ]; then read_wlans; $SYNC routers > $RUN/routers 2>/dev/null; fi
+	json_init
+	json_add_string version $VERSION
+	json_add_string role "$r"
+	json_add_boolean password "$([ -n "$(uci -q get phantom_sync.main.password)" ] && echo 1 || echo 0)"
+	if [ "$r" = master ]; then
+		json_add_boolean running "$([ -f $RUN/running ] && echo 1 || echo 0)"
+		json_add_int last "$(cat $RUN/last 2>/dev/null || echo 0)"
+		json_add_boolean init "$([ "$(uci -q get phantom_wlan.main.init)" = 1 ] && echo 1 || echo 0)"
+		json_add_array selected
+		config_load phantom_wlan
+		config_list_foreach main ssid add_sel
+		json_close_array
+		json_add_array wlans
+		while IFS="$SEP" read -r ssid band net enc key dis hid iso; do
+			json_add_object ""; json_add_string ssid "$ssid"; json_add_string band "$band"; json_add_string network "$net"
+			json_add_string encryption "$enc"; json_add_boolean on "$([ "$dis" = 1 ] && echo 0 || echo 1)"; json_close_object
+		done < $RUN/wlans
+		json_close_array
+		json_add_array routers
+		while IFS='|' read -r name ip; do
+			local res st txt t f
+			res=$(grep "^$ip|" $SRUN/results-wlancheck 2>/dev/null)
+			st=$(echo "$res" | cut -d'|' -f3); txt=$(echo "$res" | cut -d'|' -f4); t=$(echo "$res" | cut -d'|' -f5)
+			json_add_object ""; json_add_string name "$name"; json_add_string ip "$ip"
+			json_add_string state "${st:-new}"; json_add_string text "$txt"; json_add_int time "${t:-0}"
+			json_add_array items
+			f=$SRUN/resp-wlancheck-$ip.json
+			if [ "$st" = ok ] && [ -f "$f" ]; then
+				local n=0
+				while [ -n "$(jsonfilter -i $f -e "@.wlan[$n].ssid" 2>/dev/null)" ]; do
+					json_add_object ""
+					json_add_string ssid "$(jsonfilter -i $f -e "@.wlan[$n].ssid")"
+					json_add_string band "$(jsonfilter -i $f -e "@.wlan[$n].band")"
+					json_add_string state "$(jsonfilter -i $f -e "@.wlan[$n].state")"
+					json_close_object
+					n=$((n + 1))
+				done
+			fi
+			json_close_array
+			json_close_object
+		done < $RUN/routers
+		json_close_array
+	else
+		local rc; rc=$(cat $RUN/received 2>/dev/null)
+		json_add_int received "$(echo "$rc" | cut -d'|' -f1 | grep . || echo 0)"
+		json_add_int changed "$(echo "$rc" | cut -d'|' -f2 | grep . || echo 0)"
+	fi
+	json_dump
+}
+
+case "$1" in
+	check) check ;;
+	check-bg) "$0" check </dev/null >/dev/null 2>&1 & ;;
+	push) push "$2" ;;
+	push-bg) "$0" push "$2" </dev/null >/dev/null 2>&1 & ;;
+	status-json) status_json ;;
+	version) echo $VERSION ;;
+	*) echo "Aufruf: $0 check|check-bg|push FILE|push-bg FILE|status-json|version" >&2; exit 1 ;;
+esac

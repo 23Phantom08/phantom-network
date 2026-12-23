@@ -1,0 +1,8 @@
+{
+  "phantom-sync": {
+    "description": "Zugang fuer den Phantom-Sync-Master: darf nur die Liste uebergeben, sonst nichts",
+    "write": {
+      "ubus": { "phantom_sync": [ "apply" ] }
+    }
+  }
+}

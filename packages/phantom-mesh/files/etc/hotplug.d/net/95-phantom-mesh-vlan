@@ -1,0 +1,10 @@
+#!/bin/sh
+# Funk-Port neu angelegt (Boot, WLAN-Reload, Slave verbunden): VLANs im Hintergrund setzen.
+[ "${ACTION:-}" = add ] || exit 0
+[ "$(uci -q get phantom_mesh.main.enabled || echo 0)" = 1 ] || exit 0
+[ "$(uci -q get phantom_mesh.main.vlan_sync || echo 0)" = 1 ] || exit 0
+link_if=$(uci -q get phantom_mesh.main.ifname || echo phlink0)
+case "${DEVICENAME:-${INTERFACE:-}}" in
+  "$link_if"|"$link_if".sta*) /usr/sbin/phantom-mesh refresh </dev/null >/dev/null 2>&1 & ;;
+esac
+exit 0

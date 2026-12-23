@@ -1,0 +1,14 @@
+# Router packages – signed OpenWrt packages (.apk), see README.md
+services:
+  router-packages:
+    # SDK only for apk-tools 3 (staging_dir/host/bin/apk) – same version as the routers
+    image: openwrt/sdk:mediatek-filogic-25.12.6
+    container_name: phantom-router-packages
+    user: root
+    working_dir: /work
+    volumes:
+      - ./:/work
+      # packages shipped inside the app – only the public key and the finished .apk files
+      - ../app/www/agent:/app-agent
+    entrypoint: ["/bin/bash", "/work/build.sh"]
+    restart: "no"

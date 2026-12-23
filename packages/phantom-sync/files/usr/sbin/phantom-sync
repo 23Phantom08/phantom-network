@@ -1,0 +1,334 @@
+#!/bin/sh
+# Phantom Sync – statische Leases und Hostnamen (DNS) vom Master auf die anderen Router verteilen.
+# Ist zugleich der Transport fuer Erweiterungen (z. B. Phantom WLAN).
+#   setup          Sync-Zugang einrichten (Benutzer phantom-sync, darf NUR "phantom_sync apply" aufrufen)
+#   push [L D]     (Master) Leases/Hostnamen verteilen; L/D = 1|0 (sonst Einstellung)   push-bg: im Hintergrund
+#   send FILE TAG  (Master) beliebige Nutzdaten an alle Router schicken (fuer Erweiterungen)
+#                  Ergebnis: $RUN/results-TAG (ip|name|ok/error|text|zeit), Antworten $RUN/resp-TAG-<ip>.json
+#   routers        (Master) erkannte Router ausgeben: name|ip
+#   apply          (andere Router) Daten vom Master uebernehmen – JSON auf stdin, kommt ueber rpcd
+#                  Erweiterungen haengen sich ueber /usr/lib/phantom-sync/apply.d/*.sh ein
+#   status-json    Status fuer die LuCI-Seite
+VERSION=1.2.1
+SYNC_USER=phantom-sync
+RUN=/tmp/phantom-sync
+LOCK=/var/lock/phantom-sync
+EMPTY_SID=00000000000000000000000000000000
+PWSUM=/etc/phantom-sync.pwsum
+
+. /lib/functions.sh
+. /usr/share/libubox/jshn.sh
+mkdir -p $RUN
+
+cfg() { uci -q get phantom_sync.main."$1"; }
+log() { logger -t phantom-sync "$*"; }
+up() { tr 'a-f' 'A-F'; }
+
+# eigene MAC-Adressen (alle Schnittstellen) – daran erkennt jeder Router seinen eigenen Eintrag
+own_macs() { cat /sys/class/net/*/address 2>/dev/null | up | grep -v '^00:00:00:00:00:00$' | sort -u; }
+is_own() { # "MAC1 MAC2 ..."
+	local m; for m in $1; do echo "$OWN" | grep -qx "$(echo "$m" | up)" && return 0; done; return 1
+}
+
+# ---------- Einrichtung ----------
+setup() {
+	local pw; pw=$(cfg password)
+	if [ -z "$pw" ]; then
+		# ohne Passwort kein Zugang (rpcd wuerde sonst ein leeres Passwort akzeptieren)
+		if uci -q get rpcd.phantom_sync >/dev/null; then
+			uci -q delete rpcd.phantom_sync; uci commit rpcd; /etc/init.d/rpcd reload
+		fi
+		return 0
+	fi
+	user_exists $SYNC_USER || { user_add $SYNC_USER "" "" "Phantom Sync" /var/empty /bin/false; rm -f $PWSUM; }
+	# nur setzen, wenn es sich geaendert hat (sonst bei jedem Start ein Eintrag im Systemprotokoll)
+	local sum; sum=$(printf '%s' "$pw" | sha256sum | cut -d' ' -f1)
+	if [ "$(cat $PWSUM 2>/dev/null)" != "$sum" ]; then
+		if ! printf '%s\n%s\n' "$pw" "$pw" | passwd $SYNC_USER >/dev/null 2>&1; then
+			log "Sync-Passwort konnte nicht gesetzt werden"; return 1
+		fi
+		( umask 077; echo "$sum" > $PWSUM )
+	fi
+	if [ "$(uci -q get rpcd.phantom_sync.username)" != $SYNC_USER ]; then
+		uci -q delete rpcd.phantom_sync
+		uci set rpcd.phantom_sync=login
+		uci set rpcd.phantom_sync.username=$SYNC_USER
+		uci set rpcd.phantom_sync.password="\$p\$$SYNC_USER"
+		uci add_list rpcd.phantom_sync.read=phantom-sync
+		uci add_list rpcd.phantom_sync.write=phantom-sync
+		uci commit rpcd
+		/etc/init.d/rpcd reload
+	fi
+}
+
+# ---------- Liste des Masters einsammeln ----------
+# $RUN/hosts: name|ip|macs   $RUN/dups: art|wert|namen   $RUN/routers: name|ip
+HOSTS_JSON=''
+collect_host() {
+	local s=$1 name ip mac leasetime duid hostid tag dns
+	config_get name "$s" name; config_get ip "$s" ip; config_get mac "$s" mac
+	config_get leasetime "$s" leasetime; config_get duid "$s" duid; config_get hostid "$s" hostid
+	config_get tag "$s" tag; config_get dns "$s" dns
+	mac=$(echo $mac | up)
+	echo "$name|$ip|$mac" >> $RUN/hosts.new.$$
+	[ "$ADDJ" = 1 ] || return 0
+	json_add_object ""
+	json_add_string name "$name"; json_add_string ip "$ip"; json_add_string mac "$mac"
+	json_add_string leasetime "$leasetime"; json_add_string duid "$duid"; json_add_string hostid "$hostid"
+	json_add_string tag "$tag"; json_add_string dns "$dns"
+	json_close_object
+}
+collect_domain() {
+	local name ip; config_get name "$1" name; config_get ip "$1" ip
+	[ -n "$name" ] || return 0
+	json_add_object ""; json_add_string name "$name"; json_add_string ip "$ip"; json_close_object
+}
+collect() {
+	OWN=$(own_macs)
+	: > $RUN/hosts.new.$$
+	json_init
+	config_load dhcp
+	# Router-Liste braucht die Leases auch dann, wenn sie nicht verteilt werden
+	if [ "${DO_LEASES:-$(cfg leases)}" != 0 ]; then ADDJ=1; json_add_array hosts; config_foreach collect_host host; json_close_array
+	else ADDJ=0; config_foreach collect_host host; fi
+	if [ "${DO_DNS:-$(cfg dns)}" != 0 ]; then json_add_array domains; config_foreach collect_domain domain; json_close_array; fi
+	json_dump > $RUN/payload.new.$$
+	json_cleanup
+	mv $RUN/hosts.new.$$ $RUN/hosts
+	mv $RUN/payload.new.$$ $RUN/payload.json
+
+	# doppelte MAC / IP / Namen
+	awk -F'|' '{
+		if ($2 != "") print "ip|" $2 "|" $1
+		n = split($3, m, " "); for (i = 1; i <= n; i++) print "mac|" m[i] "|" $1
+		if ($1 != "") print "name|" tolower($1) "|" $1
+	}' $RUN/hosts | awk -F'|' '{ k = $1 "|" $2; c[k]++; v[k] = (c[k] > 1) ? v[k] ", " $3 : $3 }
+		END { for (k in c) if (c[k] > 1) print k "|" v[k] }' | sort > $RUN/dups.$$; mv $RUN/dups.$$ $RUN/dups
+
+	# Router = Eintraege mit Praefix, mit IP, nicht der Master selbst
+	local pre; pre=$(cfg prefix); [ -n "$pre" ] || pre='Cudy-'
+	: > $RUN/routers.$$
+	while IFS='|' read -r name ip macs; do
+		case "$name" in "$pre"*) ;; *) continue ;; esac
+		[ -n "$ip" ] || continue
+		is_own "$macs" && continue
+		echo "$name|$ip" >> $RUN/routers.$$
+	done < $RUN/hosts
+	mv $RUN/routers.$$ $RUN/routers
+}
+
+# ---------- verteilen (Master) ----------
+rpc() { # url requestfile
+	uclient-fetch -q -T 8 --no-check-certificate -O - --post-file="$2" "$1" </dev/null 2>/dev/null
+}
+result() { # ip name state text
+	grep -v "^$1|" $RES 2>/dev/null > $RES.new
+	echo "$1|$2|$3|$4|$(date +%s)" >> $RES.new
+	mv $RES.new $RES
+}
+
+# an einen Router schicken; RES = Ergebnisdatei, PAYLOAD = Nutzdaten, TAG fuer die gespeicherte Antwort
+push_one() { # name ip pw
+	local name=$1 ip=$2 pw=$3 url resp sid code
+	json_init
+	json_add_string jsonrpc 2.0; json_add_int id 1; json_add_string method call
+	json_add_array params
+	json_add_string "" $EMPTY_SID; json_add_string "" session; json_add_string "" login
+	json_add_object ""; json_add_string username $SYNC_USER; json_add_string password "$pw"; json_close_object
+	json_close_array
+	json_dump > $RUN/req.json; json_cleanup
+	for url in "https://$ip/ubus" "http://$ip/ubus"; do
+		resp=$(rpc "$url" $RUN/req.json); [ -n "$resp" ] && break
+	done
+	rm -f $RUN/req.json
+	if [ -z "$resp" ]; then result "$ip" "$name" error "nicht erreichbar"; return; fi
+	sid=$(jsonfilter -s "$resp" -e '@.result[1].ubus_rpc_session' 2>/dev/null)
+	if [ -z "$sid" ]; then result "$ip" "$name" error "Anmeldung abgelehnt – Paket installiert und gleiches Sync-Passwort?"; return; fi
+
+	printf '{"jsonrpc":"2.0","id":2,"method":"call","params":["%s","phantom_sync","apply",' "$sid" > $RUN/req.json
+	cat "$PAYLOAD" >> $RUN/req.json
+	printf ']}' >> $RUN/req.json
+	resp=$(rpc "$url" $RUN/req.json); rm -f $RUN/req.json
+	code=$(jsonfilter -s "$resp" -e '@.result[0]' 2>/dev/null)
+	jsonfilter -s "$resp" -e '@.result[1]' > $RUN/resp-$TAG-$ip.json 2>/dev/null
+	if [ "$code" = 0 ] && [ "$(jsonfilter -s "$resp" -e '@.result[1].ok' 2>/dev/null)" = true ]; then
+		result "$ip" "$name" ok "$(jsonfilter -s "$resp" -e '@.result[1].hosts' 2>/dev/null) Einträge"
+	elif [ -n "$(jsonfilter -s "$resp" -e '@.result[1].error' 2>/dev/null)" ]; then
+		result "$ip" "$name" error "$(jsonfilter -s "$resp" -e '@.result[1].error')"
+	else
+		result "$ip" "$name" error "Paket fehlt oder veraltet (Code ${code:-?})"
+	fi
+}
+
+# nur ein Lauf gleichzeitig (gilt fuer push und send); 1 = schon belegt
+take_lock() {
+	if ! mkdir $LOCK 2>/dev/null; then
+		local pid; pid=$(cat $LOCK/pid 2>/dev/null)
+		if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then return 1; fi
+		rm -rf $LOCK; mkdir $LOCK || return 1
+	fi
+	echo $$ > $LOCK/pid
+}
+wait_lock() { local n=0; until take_lock; do n=$((n + 1)); [ $n -gt 120 ] && return 1; sleep 1; done; }
+
+push() {
+	[ "$(cfg role)" = master ] || return 0
+	# kommt waehrend eines Laufs eine Aenderung, wird danach noch einmal verteilt
+	take_lock || { touch $RUN/again; return 0; }
+	RES=$RUN/results PAYLOAD=$RUN/payload.json TAG=sync
+	touch $RUN/running
+	while :; do
+	rm -f $RUN/again
+	collect
+	local pw; pw=$(cfg password)
+	if [ -z "$pw" ]; then
+		echo "Kein Sync-Passwort gesetzt" > $RUN/blocked
+	elif grep -qE '^(mac|ip)\|' $RUN/dups; then
+		echo "Doppelte MAC- oder IP-Adresse – erst beheben" > $RUN/blocked
+		log "nicht verteilt: doppelte Eintraege"
+	else
+		rm -f $RUN/blocked
+		while IFS='|' read -r name ip; do push_one "$name" "$ip" "$pw"; done < $RUN/routers
+		date +%s > $RUN/last
+	fi
+	[ -f $RUN/again ] || break
+	done
+	rm -f $RUN/running
+	rm -rf $LOCK
+}
+
+# Nutzdaten einer Erweiterung an alle Router schicken
+send() { # file tag
+	[ "$(cfg role)" = master ] || { echo "Nur auf dem Master" >&2; return 1; }
+	local pw; pw=$(cfg password); [ -n "$pw" ] || { echo "Kein Sync-Passwort gesetzt" >&2; return 1; }
+	[ -f "$1" ] && [ -n "$2" ] || return 1
+	wait_lock || return 1
+	collect
+	cp "$1" $RUN/send-$2.json
+	RES=$RUN/results-$2 PAYLOAD=$RUN/send-$2.json TAG=$2
+	rm -f $RUN/resp-$2-*.json
+	while IFS='|' read -r name ip; do push_one "$name" "$ip" "$pw"; done < $RUN/routers
+	rm -f $RUN/send-$2.json
+	rm -rf $LOCK
+}
+
+# ---------- uebernehmen (andere Router) ----------
+norm() { uci -q show "$1" | sed -E 's/\.cfg[0-9a-f]+/.X/g; s/\.@[a-z_-]+\[[0-9]+\]/.X/g' | md5sum; }
+
+apply() {
+	local in; in=$(cat)
+	if [ "$(cfg role)" = master ]; then echo '{"ok":false,"error":"Ziel ist selbst Master"}'; return; fi
+	OWN=$(own_macs)
+	local h1 w1 n=0 skip=0 nd=0 i s v hd=0
+	h1=$(norm dhcp); w1=$(norm wireless)
+	json_load "$in"
+	{ json_is_a hosts array || json_is_a domains array; } && hd=1
+
+	if json_is_a hosts array; then
+		while uci -q delete dhcp.@host[0]; do :; done
+		json_select hosts; i=1
+		while json_is_a $i object; do
+			json_select $i
+			local name ip mac leasetime duid hostid tag dns
+			json_get_vars name ip mac leasetime duid hostid tag dns
+			if is_own "$mac"; then skip=$((skip + 1)); else
+				s=$(uci add dhcp host)
+				[ -n "$name" ] && uci set dhcp.$s.name="$name"
+				[ -n "$ip" ] && uci set dhcp.$s.ip="$ip"
+				for v in $mac; do uci add_list dhcp.$s.mac="$v"; done
+				for v in $tag; do uci add_list dhcp.$s.tag="$v"; done
+				for o in leasetime duid hostid dns; do
+					eval "v=\$$o"; [ -n "$v" ] && uci set dhcp.$s.$o="$v"
+				done
+				n=$((n + 1))
+			fi
+			json_select ..; i=$((i + 1))
+		done
+		json_select ..
+	fi
+
+	if json_is_a domains array; then
+		while uci -q delete dhcp.@domain[0]; do :; done
+		json_select domains; i=1
+		while json_is_a $i object; do
+			json_select $i; local name ip; json_get_vars name ip
+			s=$(uci add dhcp domain); uci set dhcp.$s.name="$name"; [ -n "$ip" ] && uci set dhcp.$s.ip="$ip"
+			nd=$((nd + 1)); json_select ..; i=$((i + 1))
+		done
+		json_select ..
+	fi
+
+	# Erweiterungen (z. B. Phantom WLAN): jede Datei definiert apply_<name>, haengt an EXT ',"name":...' an
+	EXT=''
+	local f; for f in /usr/lib/phantom-sync/apply.d/*.sh; do
+		[ -f "$f" ] || continue
+		. "$f"; f=${f##*/}; f=${f%.sh}
+		"apply_$f"
+	done
+
+	# nur uebernehmen, wenn sich wirklich etwas geaendert hat
+	if [ "$(norm dhcp)" != "$h1" ]; then uci commit dhcp; /etc/init.d/dnsmasq reload >/dev/null 2>&1; else uci -q revert dhcp; fi
+	# WLAN erst nach der Antwort neu laden (sonst reisst die Verbindung zum Master ab, z. B. ueber Phantom Mesh)
+	if [ "$(norm wireless)" != "$w1" ]; then uci commit wireless; ( sleep 3; wifi reload ) </dev/null >/dev/null 2>&1 &
+	else uci -q revert wireless; fi
+	[ $hd = 1 ] && echo "$(date +%s)|$n|$nd|$skip" > $RUN/received
+	printf '{"ok":true,"hosts":%d,"domains":%d,"skipped":%d%s}\n' $n $nd $skip "$EXT"
+}
+
+# ---------- Status fuer LuCI ----------
+status_json() {
+	local role; role=$(cfg role); [ -n "$role" ] || role=slave
+	# zuerst einsammeln – collect benutzt jshn selbst
+	[ "$role" = master ] && [ ! -f $RUN/running ] && collect
+	json_init
+	json_add_string version $VERSION
+	json_add_string role "$role"
+	json_add_boolean password "$([ -n "$(cfg password)" ] && echo 1 || echo 0)"
+	if [ "$role" = master ]; then
+		json_add_boolean running "$([ -f $RUN/running ] && echo 1 || echo 0)"
+		json_add_string blocked "$(cat $RUN/blocked 2>/dev/null)"
+		json_add_int last "$(cat $RUN/last 2>/dev/null || echo 0)"
+		json_add_array hosts
+		while IFS='|' read -r name ip macs; do
+			json_add_object ""; json_add_string name "$name"; json_add_string ip "$ip"; json_add_string mac "$macs"; json_close_object
+		done < $RUN/hosts
+		json_close_array
+		json_add_int domains "$(jsonfilter -i $RUN/payload.json -e '@.domains[*].name' 2>/dev/null | wc -l)"
+		json_add_array dups
+		while IFS='|' read -r kind val names; do
+			json_add_object ""; json_add_string kind "$kind"; json_add_string value "$val"; json_add_string names "$names"; json_close_object
+		done < $RUN/dups
+		json_close_array
+		json_add_array routers
+		while IFS='|' read -r name ip; do
+			local r st txt t
+			r=$(grep "^$ip|" $RUN/results 2>/dev/null)
+			st=$(echo "$r" | cut -d'|' -f3); txt=$(echo "$r" | cut -d'|' -f4); t=$(echo "$r" | cut -d'|' -f5)
+			json_add_object ""; json_add_string name "$name"; json_add_string ip "$ip"
+			json_add_string state "${st:-new}"; json_add_string text "$txt"; json_add_int time "${t:-0}"
+			json_close_object
+		done < $RUN/routers
+		json_close_array
+	else
+		local r; r=$(cat $RUN/received 2>/dev/null)
+		json_add_object received
+		json_add_int time "$(echo "$r" | cut -d'|' -f1 | grep . || echo 0)"
+		json_add_int hosts "$(echo "$r" | cut -d'|' -f2 | grep . || echo 0)"
+		json_add_int domains "$(echo "$r" | cut -d'|' -f3 | grep . || echo 0)"
+		json_add_int skipped "$(echo "$r" | cut -d'|' -f4 | grep . || echo 0)"
+		json_close_object
+	fi
+	json_dump
+}
+
+case "$1" in
+	setup) setup ;;
+	push) DO_LEASES=$2 DO_DNS=$3; push ;;
+	push-bg) "$0" push "$2" "$3" </dev/null >/dev/null 2>&1 & ;;
+	send) send "$2" "$3" ;;
+	routers) [ "$(cfg role)" = master ] && { collect; cat $RUN/routers; } ;;
+	apply) apply ;;
+	status-json) status_json ;;
+	version) echo $VERSION ;;
+	*) echo "Aufruf: $0 setup|push|push-bg|send|routers|apply|status-json|version" >&2; exit 1 ;;
+esac

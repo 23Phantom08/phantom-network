@@ -1,0 +1,23 @@
+{
+  "name": "Phantom Network",
+  "short_name": "Phantom",
+  "start_url": "/cgi-bin/luci",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0d0b16",
+  "theme_color": "#0d0b16",
+  "icons": [
+    {
+      "src": "/luci-static/phantom/images/app-icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/luci-static/phantom/images/app-icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

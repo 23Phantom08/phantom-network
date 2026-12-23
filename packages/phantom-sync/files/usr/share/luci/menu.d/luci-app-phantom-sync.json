@@ -1,0 +1,14 @@
+{
+  "admin/services/phantom-sync": {
+    "title": "Phantom Sync",
+    "order": 61,
+    "action": {
+      "type": "view",
+      "path": "phantom-sync/main"
+    },
+    "depends": {
+      "acl": [ "luci-app-phantom-sync" ],
+      "uci": { "phantom_sync": true }
+    }
+  }
+}

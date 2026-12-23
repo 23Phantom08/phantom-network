@@ -1,0 +1,8 @@
+
+config sync 'main'
+	option role 'slave'
+	option password ''
+	option prefix 'Cudy-'
+	option leases '1'
+	option dns '1'
+	option auto '0'

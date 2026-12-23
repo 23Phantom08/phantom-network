@@ -1,0 +1,13 @@
+{
+  "luci-app-phantom-sync": {
+    "description": "Phantom Sync: Status lesen, Einstellungen schreiben, Verteilen starten",
+    "read": {
+      "ubus": { "phantom_sync": [ "status" ] },
+      "uci": [ "phantom_sync" ]
+    },
+    "write": {
+      "ubus": { "phantom_sync": [ "push" ] },
+      "uci": [ "phantom_sync" ]
+    }
+  }
+}

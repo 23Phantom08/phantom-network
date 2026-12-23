@@ -1,0 +1,7 @@
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+# alte Eintraege aus /etc/sysupgrade.conf (bis 1.0.0) – jetzt erledigt das /lib/upgrade/keep.d
+sed -i '\#^/usr/share/rpcd/acl.d/phantom-rights.json$#d' /etc/sysupgrade.conf 2>/dev/null
+# Rechte kurz nach der Installation aktivieren, nicht mittendrin
+( sleep 3; /etc/init.d/rpcd reload ) </dev/null >/dev/null 2>&1 200>&- &
+exit 0

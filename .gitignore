@@ -5,16 +5,17 @@ keys/
 *.key
 passwort.txt
 password.txt
-agent/keys/
 
 # Build output
 out/
-agent/out/
 *.apk
 !app/www/agent/phantom-agent.apk
 !app/www/agent/phantom-rights.apk
 !app/www/agent/phantom-bandwidth.apk
-rights/out/
+!app/www/agent/luci-app-phantom-sync.apk
+!app/www/agent/luci-app-phantom-wlan.apk
+!app/www/agent/luci-app-phantom-mesh.apk
+!app/www/agent/luci-theme-phantom.apk
 
 # Dependencies and generated files
 node_modules/

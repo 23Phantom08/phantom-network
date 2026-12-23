@@ -1,0 +1,25 @@
+#!/bin/sh
+# rpcd-Plugin: nur lesender Status. Einstellungen laufen ueber UCI (LuCI "Speichern & Anwenden").
+EXPECTED_BACKEND_VERSION='1.0.4'
+BACKEND='/usr/sbin/phantom-mesh'
+
+backend_ready() {
+  [ -x "$BACKEND" ] || return 1
+  [ "$("$BACKEND" version 2>/dev/null)" = "$EXPECTED_BACKEND_VERSION" ]
+}
+
+case "${1:-}" in
+  list)
+    if backend_ready; then echo '{"status":{}}'; else echo '{}'; fi
+    ;;
+  call)
+    if ! backend_ready; then
+      echo '{"error":"Phantom-Mesh-Backend fehlt oder Versionskonflikt. Bitte das vollstaendige Paket installieren."}'
+    elif [ "${2:-}" = status ]; then
+      "$BACKEND" status-json 2>/dev/null || echo '{"error":"Status nicht verfuegbar"}'
+    else
+      echo '{"error":"Unbekannte Methode"}'
+    fi
+    ;;
+esac
+exit 0

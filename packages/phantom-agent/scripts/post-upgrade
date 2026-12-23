@@ -1,0 +1,9 @@
+#!/bin/sh
+[ -n "$IPKG_INSTROOT" ] && exit 0
+mkdir -p /etc/phantom
+[ -f /etc/config/phantom ] || touch /etc/config/phantom
+/etc/init.d/phantom-agent enable 2>/dev/null
+/etc/init.d/phantom-agent restart >/dev/null 2>&1
+# Leserechte fuer die App kurz nach der Installation aktivieren, nicht mittendrin
+( sleep 3; /etc/init.d/rpcd reload ) </dev/null >/dev/null 2>&1 200>&- &
+exit 0

@@ -1,0 +1,237 @@
+/* Phantom Theme – Farben, Schrift und Kopfzeile. Wird nach main.css geladen und überschreibt nur Design-Werte. */
+:root {
+	--font-sans: "Sora", ui-sans-serif, system-ui, sans-serif;
+	--font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+	/* Hell (über den Umschalter wählbar) */
+	--bg: #f6f4fb;
+	--surface: #ffffff;
+	--text: #1a1430;
+	--brand: #7b3fd1;
+	--on-brand: #ffffff;
+	--link: #6b2fc4;
+	--info: #1b5fa8;
+	--warning: #8a4b00;
+	--success: #0c6b4f;
+	--danger: #b3243e;
+	--text-muted: #5e5873;
+	--text-subtle: #8a849c;
+	--surface-sunken: #f1eef8;
+	--surface-overlay: #ffffff;
+	--hairline: rgba(91, 47, 196, .14);
+	--hover-faint: rgba(123, 63, 209, .07);
+	--brand-hover: #6a31bd;
+	--brand-subtle: #efe6fb;
+	--brand-subtle-hover: #e4d6f8;
+	--focus-ring: rgba(123, 63, 209, .45);
+	--progress-start: #7b3fd1;
+	--progress-end: #0aa5c4;
+	--info-surface: #e3eefb;
+	--warning-surface: #fdeed6;
+	--success-surface: #d9f5ea;
+	--danger-surface: #fbe3e8;
+	--danger-surface-hover: #f7d3db;
+	--control-bg: #ffffff;
+	--mega-menu-bg: #f4f0fb;
+}
+@supports (color: lab(0% 0 0)) { :root { --bg: #f6f4fb; --surface: #fff; --text: #1a1430; --brand: #7b3fd1; --link: #6b2fc4; --text-muted: #5e5873; --text-subtle: #8a849c; --surface-sunken: #f1eef8; --surface-overlay: #fff; --hairline: rgba(91, 47, 196, .14); --hover-faint: rgba(123, 63, 209, .07); --brand-hover: #6a31bd; --brand-subtle: #efe6fb; --brand-subtle-hover: #e4d6f8; --focus-ring: rgba(123, 63, 209, .45); --progress-start: #7b3fd1; --progress-end: #0aa5c4; --control-bg: #fff; --mega-menu-bg: #f4f0fb; --info: #1b5fa8; --warning: #8a4b00; --success: #0c6b4f; --danger: #b3243e; --info-surface: #e3eefb; --warning-surface: #fdeed6; --success-surface: #d9f5ea; --danger-surface: #fbe3e8; --danger-surface-hover: #f7d3db; --on-brand: #fff; } }
+
+/* Dunkel – Standard: Phantom-Neon */
+[data-darkmode=true], html[data-darkmode=true] {
+	--bg: #0d0b16;
+	--surface: #17122a;
+	--text: #f2eefc;
+	--brand: #22e3ff;
+	--on-brand: #0d0b16;
+	--link: #22e3ff;
+	--info: #8fc6ff;
+	--warning: #ffb547;
+	--success: #22e3a0;
+	--danger: #ff6b8a;
+	--text-muted: #a59fbf;
+	--text-subtle: #6f6890;
+	--surface-sunken: #110e1e;
+	--surface-overlay: #1e1836;
+	--hairline: rgba(168, 85, 247, .2);
+	--hover-faint: rgba(168, 85, 247, .08);
+	--brand-hover: #5cecff;
+	--brand-subtle: rgba(34, 227, 255, .12);
+	--brand-subtle-hover: rgba(34, 227, 255, .2);
+	--focus-ring: rgba(34, 227, 255, .55);
+	--progress-start: #a855f7;
+	--progress-end: #22e3ff;
+	--info-surface: #1b2440;
+	--warning-surface: #3a2a12;
+	--success-surface: #0f3029;
+	--danger-surface: #3d1624;
+	--danger-surface-hover: #4a1b2c;
+	--control-bg: #110e1e;
+	--scrim: rgba(5, 4, 10, .7);
+	--mega-menu-bg: #130f22;
+	--mega-menu-scrim: rgba(0, 0, 0, .5);
+}
+@supports (color: lab(0% 0 0)) {
+	[data-darkmode=true], html[data-darkmode=true] {
+		--bg: #0d0b16; --surface: #17122a; --text: #f2eefc; --brand: #22e3ff; --on-brand: #0d0b16; --link: #22e3ff;
+		--info: #8fc6ff; --warning: #ffb547; --success: #22e3a0; --danger: #ff6b8a; --text-muted: #a59fbf; --text-subtle: #6f6890;
+		--surface-sunken: #110e1e; --surface-overlay: #1e1836; --hairline: rgba(168, 85, 247, .2); --hover-faint: rgba(168, 85, 247, .08);
+		--brand-hover: #5cecff; --brand-subtle: rgba(34, 227, 255, .12); --brand-subtle-hover: rgba(34, 227, 255, .2); --focus-ring: rgba(34, 227, 255, .55);
+		--progress-start: #a855f7; --progress-end: #22e3ff; --info-surface: #1b2440; --warning-surface: #3a2a12; --success-surface: #0f3029;
+		--danger-surface: #3d1624; --danger-surface-hover: #4a1b2c; --control-bg: #110e1e; --scrim: rgba(5, 4, 10, .7); --mega-menu-bg: #130f22; --mega-menu-scrim: rgba(0, 0, 0, .5);
+	}
+}
+html[data-darkmode=true] body { background-image: radial-gradient(110% 55% at 100% 0%, #1a1330 0%, transparent 60%); background-attachment: fixed; }
+
+/* Kopfzeile / Seitenleiste: Routername + „Phantom Network · Version“ */
+header .brand.ph-brand, .sidebar-head .sidebar-brand.ph-brand, .ph-brand { display: inline-flex; flex-direction: column; justify-content: center; min-width: 0; line-height: 1.15; }
+/* Seitenleiste am Desktop: Name steht schon in der Leiste – oben nur bei eingeklappter Leiste zeigen */
+@media (min-width: 48rem) {
+	[data-nav-type=sidebar] header .brand.ph-brand { display: none; }
+	[data-nav-type=sidebar].sidebar-collapsed header .brand.ph-brand { display: inline-flex; }
+}
+.ph-brand > .ph-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ph-brand > .ph-sub {
+	font-size: .62rem;
+	font-weight: 400;
+	letter-spacing: .1em;
+	text-transform: uppercase;
+	color: var(--text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.ph-brand > .ph-sub > em {
+	font-style: normal;
+	font-weight: 600;
+	background: linear-gradient(90deg, var(--progress-end), var(--progress-start));
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+}
+[data-darkmode=true] .sidebar-logo { filter: drop-shadow(0 0 8px rgba(34, 227, 255, .35)); }
+
+/* Nichts darf die Seite breiter als den Bildschirm machen – sonst zoomt der Handy-Browser heraus
+   und schaltet auf die Desktop-Ansicht (versteckte Tooltips, breite Client-Listen) */
+#maincontent { overflow-x: clip; max-width: 100%; }
+.cbi-section:has(table.assoclist), .cbi-section:has(.table.assoclist) { overflow-x: auto; }
+/* Breite Tabellen (z. B. statische DHCP-Leases) scrollen seitlich in ihrer Karte statt abgeschnitten zu werden.
+   Abschnitte mit Auswahllisten bleiben ausgenommen, damit aufklappende Listen nicht abgeschnitten werden. */
+.cbi-section-node:has(> table.cbi-section-table):not(:has(.cbi-dropdown)),
+.cbi-section:has(> table.cbi-section-table):not(:has(.cbi-dropdown)),
+.cbi-section:has(> .table):not(:has(.cbi-dropdown)) { overflow-x: auto; }
+
+/* Tabellen bis Tablet-Breite kompakt, damit alle Spalten (z. B. statische Leases, Clients) auf die Seite passen */
+@media (max-width: 64rem) {
+	.table, table.table, .cbi-section-table { font-size: .8125rem; }
+	.table .th, .table .td, .cbi-section-table .th, .cbi-section-table .td,
+	table.table th, table.table td { padding: .5rem .375rem !important; overflow-wrap: anywhere !important; }
+	.cbi-section-table .td em { white-space: nowrap; }
+	.table .th, .cbi-section-table .th, table.table th { font-size: .6875rem; letter-spacing: .02em; }
+	.cbi-section-actions .btn, .cbi-section-actions .cbi-button,
+	.td .btn, .td .cbi-button { font-size: .75rem; padding: .25rem .5rem; min-height: 0; }
+	.cbi-section-actions > div { gap: .25rem; }
+	.assoclist .ifacebadge { font-size: .75rem; }
+	/* wie im Standard-Theme: MAC-Spalte der Client-Liste ausblenden (steht im Tooltip), Button darf umbrechen */
+	.assoclist .hide-xs { display: none !important; }
+	.assoclist .cbi-section-actions .btn, .assoclist .cbi-section-actions .cbi-button { white-space: normal; }
+}
+
+/* Port-Status: alle Port-Kästchen gleich groß */
+#view div[style*="grid-template-columns"] > .ifacebox { max-width: none !important; min-width: 0 !important; width: auto !important; margin: .25em !important; justify-self: stretch; align-self: stretch; display: flex; flex-direction: column; }
+#view div[style*="grid-template-columns"] > .ifacebox > .ifacebox-body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
+#view div[style*="grid-template-columns"] > .ifacebox > .ifacebox-body:nth-child(2) { flex: none; height: 6.5rem; min-height: 0; box-sizing: border-box; overflow: hidden; display: block; text-align: center; padding-top: 1rem; }
+#view div[style*="grid-template-columns"] > .ifacebox > .ifacebox-body:nth-child(2) > img { width: 20px; height: 20px; margin-bottom: .375rem; }
+#view div[style*="grid-template-columns"] > .ifacebox > .ifacebox-body:nth-child(2) > span { display: inline; line-height: inherit; padding: 0; margin: 0; border: 0; }
+#view div[style*="grid-template-columns"] > .ifacebox > .ifacebox-head:nth-child(3) { flex: none; }
+#view div[style*="grid-template-columns"] > .ifacebox > .ifacebox-body:nth-child(4) { flex: 1; justify-content: flex-start; }
+
+/* Dialoge (z. B. „Paketmanager ausführen“): zentrierte Karte mit Rand statt randlos über die ganze Breite */
+#modal_overlay { padding: 1rem; }
+#modal_overlay > .modal { width: 100%; max-width: 46rem; min-width: 0; border-radius: 1rem; }
+#modal_overlay > .modal pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; max-height: 60vh; }
+#modal_overlay > .modal div.right, #modal_overlay > .modal div.left, #modal_overlay > .modal .button-row { flex-wrap: wrap; }
+
+/* Obere Leiste: feine Cyan→Violett-Linie, Menüpunkte als Pillen, „Abmelden“ abgesetzt */
+header .header-content::after {
+	content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; pointer-events: none;
+	background: linear-gradient(90deg, transparent, var(--progress-end) 18%, var(--progress-start) 82%, transparent);
+	opacity: .6;
+}
+#topmenu { gap: .25rem; }
+#topmenu > li > a { white-space: nowrap; border-radius: 999px; padding: .375rem .875rem; transition: background-color .15s, color .15s; }
+#topmenu > li > a:hover { background-color: var(--hover-faint); }
+#topmenu > li > a.menu-active, #topmenu > li > a.is-active-page { background-color: var(--brand-subtle); color: var(--brand); }
+#topmenu > li:last-child { margin-left: .5rem; padding-left: .5rem; border-left: 1px solid var(--hairline); }
+#topmenu > li:last-child > a { color: var(--text-muted); }
+
+/* Aufklappmenü: Überschrift + Unterseiten als gleich breite Kacheln statt loser Spalten */
+body[data-nav-type=mega-menu] header .desktop-menu-container .desktop-nav { grid-template-columns: minmax(0, 1fr); max-width: 52rem; padding-top: 1.25rem; padding-bottom: 1.5rem; row-gap: .75rem; }
+body[data-nav-type=mega-menu] header .desktop-menu-container .desktop-nav .desktop-nav-anchor { display: block; }
+body[data-nav-type=mega-menu] header .desktop-menu-container .desktop-nav .desktop-nav-anchor .desktop-nav-title { font-size: .75rem; letter-spacing: .08em; text-transform: uppercase; color: var(--text-muted); }
+body[data-nav-type=mega-menu] header .desktop-menu-container .desktop-nav .desktop-nav-anchor .desktop-nav-title::before { width: 1rem; height: 1rem; color: var(--brand); }
+body[data-nav-type=mega-menu] header .desktop-menu-container .desktop-nav .desktop-menu-board { display: none; }
+body[data-nav-type=mega-menu] header .desktop-menu-container .desktop-nav .desktop-nav-list { grid-auto-flow: row; grid-template-rows: none; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .5rem; }
+body[data-nav-type=mega-menu] header .desktop-menu-container .desktop-nav .desktop-nav-list > li > a {
+	width: 100%; padding: .625rem .875rem; border-radius: .75rem; white-space: normal;
+	border: 1px solid var(--hairline); background-color: var(--surface);
+}
+body[data-nav-type=mega-menu] header .desktop-menu-container .desktop-nav .desktop-nav-list > li > a:hover { border-color: var(--brand); color: var(--brand); background-color: var(--brand-subtle); }
+body[data-nav-type=mega-menu] header .desktop-menu-container .desktop-nav .desktop-nav-list > li > a.is-active-page { border-color: var(--brand); }
+@media (min-width: 48rem) { header .header-content .brand.ph-brand { margin-right: 1.25rem !important; flex-shrink: 0; } }
+@media (min-width: 48rem) and (max-width: 80rem) { header #topmenu { position: static; translate: none; left: auto; margin-right: auto; } }
+
+
+/* ===== Kopfzeile 2.1: Menü-Knopf links, „Phantom Network“ + Routername mittig, Menü als Seitenleiste zum Ausklappen ===== */
+body[data-nav-type=mega-menu] #topmenu,
+body[data-nav-type=mega-menu] header .desktop-menu-container,
+body[data-nav-type=mega-menu] .desktop-menu-overlay { display: none !important; }
+body[data-nav-type=mega-menu] header .navigation-controls { display: flex !important; }
+body[data-nav-type=mega-menu] header .navigation-toggle { width: 2.75rem; height: 2.75rem; display: flex; align-items: center; justify-content: center; border-radius: .75rem; }
+body[data-nav-type=mega-menu] header .navigation-toggle:hover { background-color: var(--hover-faint); }
+body[data-nav-type=mega-menu] header .header-content { position: relative; height: 4rem; }
+body[data-nav-type=mega-menu] header #indicators { margin-left: auto; }
+header .brand.ph-brand.ph-center {
+	position: absolute; left: 50%; top: 50%; translate: -50% -50%; margin: 0 !important;
+	max-width: calc(100% - 15rem); align-items: center; text-align: center; text-decoration: none; flex: none;
+}
+header .brand.ph-brand.ph-center > .ph-top {
+	font-size: 1.125rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap;
+	background: linear-gradient(90deg, #22e3ff, #a855f7); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+header .brand.ph-brand.ph-center > .ph-sub {
+	font-size: .75rem; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-muted);
+	margin-top: .2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+}
+@media (max-width: 30rem) { header .brand.ph-brand.ph-center > .ph-top { font-size: .9375rem; letter-spacing: .1em; } header .brand.ph-brand.ph-center { max-width: calc(100% - 9rem); } }
+
+/* Handymenü auch auf breiten Bildschirmen nutzen */
+@media (min-width: 48rem) {
+.mobile-menu-overlay{visibility:hidden;z-index:60;background-color:var(--mega-menu-bg);opacity:0;position:fixed;inset:0}
+.mobile-menu-overlay.mobile-menu-open{visibility:visible;opacity:1;transition-property:visibility,opacity;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration));--tw-duration:.25s;transition-duration:.25s}.mobile-menu-overlay .mobile-nav{width:100%;height:100%;padding-top:calc(var(--spacing) * 14);flex-direction:column;display:flex}.mobile-menu-overlay .mobile-nav .mobile-nav-body{min-height:0;padding-inline:calc(var(--spacing) * 5);padding-top:calc(var(--spacing) * 6);flex-direction:column;flex:1;display:flex}.mobile-menu-overlay .mobile-nav .mobile-nav-body .mobile-nav-label{margin-bottom:calc(var(--spacing) * 3);font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height));--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium);color:var(--text-muted)}.mobile-menu-overlay .mobile-nav .mobile-nav-list{--tw-translate-y:calc(var(--spacing) * -2);min-height:0;translate:var(--tw-translate-x) var(--tw-translate-y);row-gap:calc(var(--spacing) * 4);overscroll-behavior:contain;padding:0;padding-bottom:calc(var(--spacing) * 5);opacity:0;flex-direction:column;flex:1;margin:0;list-style-type:none;display:flex;overflow-y:auto}.mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item{flex-shrink:0}.mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item .nav-row{min-height:calc(var(--spacing) * 13);justify-content:space-between;gap:calc(var(--spacing) * 3);padding-inline:0;padding-block:calc(var(--spacing) * 2.5);font-size:var(--text-2xl);line-height:var(--tw-leading,var(--text-2xl--line-height));--tw-leading:var(--leading-tight);line-height:var(--leading-tight);--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium);--tw-tracking:var(--tracking-tight);letter-spacing:var(--tracking-tight);background-color:#0000;border-radius:0}.mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item .nav-row .nav-icon{width:calc(var(--spacing) * 6);height:calc(var(--spacing) * 6)}.mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item .mobile-nav-submenu .mobile-nav-submenu-list{padding:0;padding-left:calc(var(--spacing) * 6);margin:0}.mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item .mobile-nav-submenu .mobile-nav-subitem .mobile-nav-sublink{min-height:calc(var(--spacing) * 10);width:100%;padding-inline:calc(var(--spacing) * 3);padding-block:calc(var(--spacing) * 2);font-size:var(--text-base);line-height:var(--tw-leading,var(--text-base--line-height));align-items:center}.mobile-menu-overlay .mobile-nav .mobile-nav-footer{border-top-style:var(--tw-border-style);border-top-width:1px;border-color:var(--hairline);padding-inline:calc(var(--spacing) * 5);padding-top:calc(var(--spacing) * 4);padding-bottom:max(1rem, env(safe-area-inset-bottom));flex-shrink:0;justify-content:space-between;align-items:center;display:flex}.mobile-menu-overlay .mobile-nav .mobile-nav-footer .mobile-nav-footer-action{align-items:center;display:flex}.mobile-menu-overlay .mobile-nav .mobile-nav-footer .mobile-nav-logout{font-size:var(--text-sm);line-height:var(--tw-leading,var(--text-sm--line-height));--tw-font-weight:var(--font-weight-medium);font-weight:var(--font-weight-medium);color:var(--text);transition-property:color,background-color,border-color,outline-color,text-decoration-color,fill,stroke,--tw-gradient-from,--tw-gradient-via,--tw-gradient-to;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration));--tw-duration:.15s;text-decoration-line:none;transition-duration:.15s}@media (hover:hover){.mobile-menu-overlay .mobile-nav .mobile-nav-footer .mobile-nav-logout:hover{color:var(--brand)}}.mobile-menu-overlay .mobile-nav .mobile-nav-footer .theme-switcher .theme-option{padding-inline:calc(var(--spacing) * 2);padding-block:var(--spacing)}.mobile-menu-overlay.mobile-menu-open .mobile-nav-list{--tw-translate-y:0;translate:var(--tw-translate-x) var(--tw-translate-y);opacity:1;transition-property:translate,opacity;transition-timing-function:var(--tw-ease,var(--default-transition-timing-function));transition-duration:var(--tw-duration,var(--default-transition-duration));--tw-duration:.25s;--tw-ease:var(--ease-out);transition-duration:.25s;transition-timing-function:var(--ease-out)}body.mobile-navigation-open>header{z-index:70;background-color:#0000}
+}
+body[data-nav-type=mega-menu] .mobile-menu-overlay { display: block; background-color: rgba(5, 4, 10, .6); }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav {
+	width: min(20rem, 86vw); padding-top: 4rem; background-color: var(--surface);
+	border-right: 1px solid var(--hairline); box-shadow: 8px 0 32px rgba(0, 0, 0, .45);
+	translate: -100% 0; transition: translate .25s ease;
+}
+body[data-nav-type=mega-menu] .mobile-menu-overlay.mobile-menu-open .mobile-nav { translate: 0 0; }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-body { padding-inline: .75rem; padding-top: 1rem; }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-body .mobile-nav-label { padding-inline: .75rem; font-size: .75rem; letter-spacing: .1em; text-transform: uppercase; }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-list { row-gap: .25rem; }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item .nav-row {
+	min-height: 2.75rem; padding: .625rem .75rem; font-size: 1rem; letter-spacing: 0; border-radius: .75rem;
+}
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item .nav-row:hover { background-color: var(--hover-faint); }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item .nav-row .nav-icon { width: 1.25rem; height: 1.25rem; }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-list .is-active-group > .nav-row { color: var(--brand); }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item .mobile-nav-submenu .mobile-nav-submenu-list { padding-left: 2.25rem; }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-list .mobile-nav-item .mobile-nav-submenu .mobile-nav-subitem .mobile-nav-sublink {
+	min-height: 2.5rem; font-size: .875rem; border-radius: .625rem; color: var(--text-muted);
+}
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-sublink:hover { background-color: var(--brand-subtle); color: var(--brand); }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-sublink.is-active-page { background-color: var(--brand-subtle); color: var(--brand); }
+body[data-nav-type=mega-menu] .mobile-menu-overlay .mobile-nav .mobile-nav-footer { padding-inline: 1rem; }
+body[data-nav-type=mega-menu] .mobile-nav-logout { color: #ff6b8a; font-weight: 600; }
+
+/* Anmeldung: Karte im oberen Drittel, damit die Handy-Tastatur sie nicht verdeckt */
+.login-screen { justify-content: flex-start; padding-top: max(2.5rem, 12dvh); }

@@ -1,0 +1,3 @@
+#!/bin/sh
+/etc/init.d/phantom-mesh disable 2>/dev/null
+exit 0

@@ -1,0 +1,13 @@
+{
+  "luci-app-phantom-wlan": {
+    "description": "Phantom WLAN: Status lesen, pruefen und verteilen",
+    "read": {
+      "ubus": { "phantom_wlan": [ "status" ] },
+      "uci": [ "phantom_wlan" ]
+    },
+    "write": {
+      "ubus": { "phantom_wlan": [ "check", "push" ] },
+      "uci": [ "phantom_wlan" ]
+    }
+  }
+}
